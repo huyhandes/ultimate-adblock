@@ -1,0 +1,4 @@
+! Your own rules. They win every conflict with the lists:
+!   @@||example.com^     never block example.com (or its subdomains) anywhere
+!   ||annoying.com^      always block, even if a list has an exception for it
+!   example.com##.promo  any uBlock Origin / ABP rule works here

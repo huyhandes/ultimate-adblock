@@ -1,0 +1,30 @@
+# Lists to compile. One per line: a URL or a local path. Lines starting with # are comments.
+#
+#   <url-or-path>            add this list (default)
+#   override <url-or-path>   your own rules: they win every conflict and are never rejected
+#   subtract <url-or-path>   a list your blocker ALREADY loads: its rules are removed from
+#                            the browser output so nothing is loaded twice
+#
+# Any format works: ABP / uBlock Origin / AdGuard filters, hosts files, plain domain lists.
+
+# --- ads + trackers -----------------------------------------------------------
+https://raw.githubusercontent.com/easylist/easylist/gh-pages/easylist.txt
+https://raw.githubusercontent.com/easylist/easylist/gh-pages/easyprivacy.txt
+# AdGuard Base (includes AdGuard English filter), the build AdGuard converts for uBO
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/2.txt
+# HaGeZi Multi PRO: ads, trackers, telemetry, malware, scams (DNS-grade domain list)
+https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt
+
+# --- yours --------------------------------------------------------------------
+override my-rules.txt
+
+# --- built into uBlock Origin (keep these enabled there) -------------------------
+# They carry the YouTube ad fixes. Those fixes use "trusted" scriptlets that uBO only
+# runs from its own built-in lists, never from a list you add, so they stay in uBO and
+# are subtracted here instead of being loaded twice.
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/quick-fixes.txt
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/badware.txt
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/unbreak.txt
+subtract https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/resource-abuse.txt

@@ -1,0 +1,39 @@
+name: build
+on:
+  schedule:
+    - cron: '17 */6 * * *'   # every 6 hours; lists say "Expires: 6 hours" so blockers follow along
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [sources.txt, protect.txt, my-rules.txt, ublist.py, test_ublist.py, tools/**]
+permissions:
+  contents: write
+concurrency: build
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: .cache
+          key: lists-${{ github.run_id }}
+          restore-keys: lists-
+      - run: python3 -m unittest -q test_ublist
+      - run: python3 ublist.py
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --prefix tools --no-audit --no-fund
+      # fails the build (nothing is published) if uBO itself would reject >0.1% of the list
+      - run: node --expose-gc tools/verify.mjs --compare
+      - name: publish if any rule changed
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add dist
+          if git diff --cached --quiet -I '^[!#] (Version|Last modified):' -- dist/ultimate.txt dist/ultimate-dns.txt dist/hosts.txt; then
+            echo 'no rule changes'; exit 0
+          fi
+          git commit -q -m "Update lists $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push

@@ -1,0 +1,512 @@
+#!/usr/bin/env python3
+"""ublist - compile any number of adblock lists into one lean, conflict-resolved list.
+
+Reads sources.txt, fetches every list (with HTTP caching), normalises every rule
+(hosts files, plain domain lists, ABP / uBlock Origin / AdGuard syntax), then:
+
+  * removes exact and equivalent duplicates (option order, aliases, case, `^*`)
+  * applies `$badfilter` at compile time
+  * drops rules made redundant by a broader `||domain^` block
+  * rejects rules uBO cannot use (AdGuard-only syntax, unknown options,
+    `trusted-*` scriptlets that uBO ignores in third-party lists) and rules that
+    are dangerously broad or would block a protected domain
+  * lets your own `override` rules win over every list
+  * subtracts `subtract` lists you already have enabled in your blocker,
+    so nothing is loaded twice
+  * merges cosmetic filters that share a selector (`a.com##.ad` + `b.com##.ad`)
+
+Writes dist/ultimate.txt (browser), dist/ultimate-dns.txt (AdGuard Home / Pi-hole),
+dist/hosts.txt (any OS / router) and dist/report.md (what happened to every list).
+
+Python 3.9+ standard library only.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+
+# --- syntax -----------------------------------------------------------------
+
+COSMETIC_RE = re.compile(r'^([^#$"\s]*?)(#@?(?:\$\?|[?$%])?#|\$@?\$)(.+)$')
+HOSTS_RE = re.compile(r'^(?:0\.0\.0\.0|127\.0\.0\.1|::1?|0)\s+(.+)$')
+HOST_RE = re.compile(r'^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?)+$')
+OPTS_RE = re.compile(r'^[A-Za-z0-9_~=,|.*:\-]+$')
+ANCHOR_RE = re.compile(r'^\|\|([a-z0-9_.-]+)(?=[\^/]|$)')
+IP_RE = re.compile(r'^\d+\.\d+\.\d+\.\d+$')
+
+LOCAL_HOSTS = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost',
+               'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix',
+               'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts', '0.0.0.0'}
+# A bare "foo.js" in an ABP list is a URL fragment, not a hostname.
+FILE_EXT = {'js', 'php', 'html', 'htm', 'gif', 'png', 'jpg', 'jpeg', 'css', 'swf', 'json',
+            'xml', 'aspx', 'asp', 'cgi', 'txt', 'svg', 'webp', 'mp4', 'ico', 'jsp', 'pl'}
+
+ALIASES = {'3p': 'third-party', 'xhr': 'xmlhttprequest', 'css': 'stylesheet',
+           'frame': 'subdocument', 'doc': 'document', 'ghide': 'generichide',
+           'ehide': 'elemhide', 'shide': 'specifichide', 'from': 'domain',
+           'beacon': 'ping', 'queryprune': 'removeparam', 'strict1p': 'strict-first-party',
+           'strict3p': 'strict-third-party'}
+
+# Options uBlock Origin understands; a rule with anything else is dead weight in uBO.
+UBO_OPTS = {'all', 'badfilter', 'cname', 'csp', 'stylesheet', 'denyallow', 'document',
+            'domain', 'elemhide', 'empty', 'third-party', 'font', 'subdocument',
+            'genericblock', 'generichide', 'header', 'image', 'important', 'inline-font',
+            'inline-script', 'ipaddress', 'match-case', 'media', 'method', 'mp4', 'object',
+            'object-subrequest', 'other', 'permissions', 'ping', 'popunder', 'popup',
+            'redirect', 'redirect-rule', 'removeparam', 'replace', 'script', 'specifichide',
+            'strict-first-party', 'strict-third-party', 'to', 'uritransform', 'urlskip',
+            'websocket', 'xmlhttprequest', 'webrtc', 'reason', 'rewrite'}
+TRUSTED_ONLY_OPTS = {'replace', 'urlskip', 'uritransform'}
+# Options that only narrow what `||host^` already blocks: such a rule is redundant
+# when a plain `||host^` (or a parent) exists.
+SUBSET_OPTS = {'script', 'image', 'stylesheet', 'xmlhttprequest', 'subdocument', 'media',
+               'font', 'object', 'ping', 'websocket', 'other', 'third-party', 'domain',
+               'document', 'match-case', 'all'}
+PURE_OPTS = {'important', 'all', 'document'}  # still "block the whole host"
+UBO_SEPS = {'##', '#@#', '#?#', '#@?#'}
+BAD_GENERIC = {'body', 'html', '*', ':root', 'div', 'span', 'a', 'img', 'head', 'iframe'}
+
+
+def normalize_opt(o):
+    name, eq, val = o.partition('=')
+    neg = name.startswith('~')
+    name = ALIASES.get(name.lstrip('~').lower(), name.lstrip('~').lower())
+    if name in ('first-party', '1p'):
+        name, neg = 'third-party', not neg
+    if name in ('domain', 'denyallow', 'to') and val:
+        val = '|'.join(sorted(set(val.lower().split('|'))))
+    return ('~' if neg else '') + name + (eq + val if eq else '')
+
+
+def split_net(rule):
+    """-> (is_exception, pattern, [options] or None). Options are only split when unambiguous."""
+    exc = rule.startswith('@@')
+    pat = rule[2:] if exc else rule
+    i = pat.rfind('$')
+    if i >= 0 and OPTS_RE.match(pat[i + 1:]):
+        return exc, pat[:i], pat[i + 1:].split(',')
+    return exc, pat, None
+
+
+def normalize(line):
+    """One raw list line -> list of normalised rules (empty for comments/garbage)."""
+    line = line.strip()
+    if not line or line[0] == '!' or (line[0] == '[' and line[-1] == ']'):
+        return []
+    if line[0] == '#' and not COSMETIC_RE.match(line):
+        return []  # hosts-file comment
+    m = HOSTS_RE.match(line)
+    if m:
+        out = []
+        for h in m.group(1).split('#')[0].split():
+            h = h.lower().rstrip('.')
+            if h not in LOCAL_HOSTS and HOST_RE.match(h):
+                out.append('||%s^' % h)
+        return out
+    low = line.lower().rstrip('.')
+    if HOST_RE.match(low) and low.rsplit('.', 1)[1] not in FILE_EXT:
+        return ['||%s^' % low]  # plain domain list entry
+    if line.startswith('[$'):
+        return [line]  # AdGuard modifier prefix, rejected later
+    m = COSMETIC_RE.match(line)
+    if m and not line.startswith(('|', '@@', '/')):
+        doms, sep, body = m.groups()
+        doms = ','.join(sorted({d.strip().lower() for d in doms.split(',') if d.strip()}))
+        return [doms + sep + body]
+    exc, pat, opts = split_net(line)
+    if opts is not None:
+        opts = sorted({normalize_opt(o) for o in opts if o})
+    regex = len(pat) > 1 and pat[0] == '/' and pat[-1] == '/'
+    if not regex:
+        if not (opts and 'match-case' in opts):
+            pat = pat.lower()
+        stripped = pat.rstrip('*') or '*'  # a trailing wildcard never changes a match...
+        if not (len(stripped) > 1 and stripped[0] == '/' and stripped[-1] == '/'):
+            pat = stripped  # ...unless stripping it turns `/ads/*` into the regex `/ads/`
+    return [('@@' if exc else '') + pat + ('$' + ','.join(opts) if opts else '')]
+
+
+def anchored_host(pattern):
+    """`||ads.x.com^foo` -> ('ads.x.com', pure?) or (None, False)."""
+    m = ANCHOR_RE.match(pattern)
+    if not m:
+        return None, False
+    return m.group(1).rstrip('.'), pattern == '||%s^' % m.group(1)  # `||x.com` also hits x.community
+
+
+def pure_host(rule):
+    """Host of a rule that blocks/allows a whole hostname (usable for DNS), else None."""
+    if COSMETIC_RE.match(rule) and not rule.startswith(('|', '@@')):
+        return None
+    _, pat, opts = split_net(rule)
+    if opts is None and '$' in pat:
+        return None
+    host, pure = anchored_host(pat)
+    if not pure or (opts and {o.lstrip('~').split('=')[0] for o in opts} - PURE_OPTS):
+        return None
+    if opts and any(o.startswith('~') for o in opts):
+        return None
+    return host
+
+
+def parents(host):
+    """'a.b.c.com' -> ['a.b.c.com', 'b.c.com', 'c.com', 'com']"""
+    parts = host.split('.')
+    return ['.'.join(parts[i:]) for i in range(len(parts))]
+
+
+def covered(host, domains):
+    return any(p in domains for p in parents(host))
+
+
+# --- protection / rejection ---------------------------------------------------
+
+class Protect:
+    """Domains no list may block. `x.com` protects x.com and every parent (so `||com^`
+    is rejected too); `*.x.com` additionally protects all subdomains."""
+
+    def __init__(self, entries):
+        self.exact, self.wild = set(), set()
+        for e in entries:
+            e = e.strip().lower()
+            if e.startswith('*.'):
+                self.wild.add(e[2:])
+                self.exact.add(e[2:])
+            elif e:
+                self.exact.add(e)
+        self.parents = {p for e in self.exact for p in parents(e)}
+
+    def blocks(self, host):
+        return host in self.parents or covered(host, self.wild)
+
+
+def reject_reason(rule, protect):
+    if rule.startswith('[$'):
+        return 'ABP/AdGuard-only syntax'
+    if COSMETIC_RE.match(rule) and not rule.startswith(('|', '@@', '/')):
+        doms, sep, body = COSMETIC_RE.match(rule).groups()
+        if sep not in UBO_SEPS:
+            return 'ABP/AdGuard-only syntax'
+        if (re.search(r'\s\{[^{}]*\}\s*$', body) and ':style(' not in body) or \
+                ':-abp-properties(' in body:
+            return 'ABP/AdGuard-only syntax'
+        if body.startswith('+js(trusted-'):
+            return 'needs trusted list (uBO ignores it here)'
+        if not doms and sep == '##' and body.strip() in BAD_GENERIC:
+            return 'too broad'
+        return None
+    exc, pat, opts = split_net(rule)
+    names = {o.lstrip('~').split('=')[0] for o in opts or []}
+    if names - UBO_OPTS and not all(n.strip('_') == '' for n in names - UBO_OPTS):
+        return 'unsupported option'
+    if 'match-case' in names and not (len(pat) > 1 and pat[0] == '/' and pat[-1] == '/'):
+        return 'unsupported option'  # uBO accepts match-case on regex filters only
+    if names & TRUSTED_ONLY_OPTS:
+        return 'needs trusted list (uBO ignores it here)'
+    if exc:
+        return None
+    if len(pat.strip('|^*')) < 3 and not names:
+        return 'too broad'
+    host, pure = anchored_host(pat)
+    if host and pure and not (names - PURE_OPTS) and protect.blocks(host):
+        return 'blocks a protected domain'
+    return None
+
+
+# --- fetching ---------------------------------------------------------------
+
+def fetch(url, cache_dir, offline=False):
+    """-> (text, status). Conditional GET with ETag/Last-Modified; falls back to cache."""
+    if not re.match(r'^https?://', url):
+        path = url if os.path.isabs(url) else os.path.join(ROOT, url)
+        with open(path, encoding='utf-8', errors='replace') as f:
+            return f.read(), 'local'
+    key = hashlib.sha1(url.encode()).hexdigest()[:16]
+    body_p, meta_p = os.path.join(cache_dir, key + '.txt'), os.path.join(cache_dir, key + '.json')
+    meta = json.load(open(meta_p)) if os.path.exists(meta_p) else {}
+    cached = os.path.exists(body_p)
+    if offline:
+        if cached:
+            return open(body_p, encoding='utf-8').read(), 'cached (offline)'
+        raise RuntimeError('offline and not cached')
+    req = urllib.request.Request(url, headers={'User-Agent': 'ublist/1.0'})
+    if cached and meta.get('etag'):
+        req.add_header('If-None-Match', meta['etag'])
+    if cached and meta.get('last_modified'):
+        req.add_header('If-Modified-Since', meta['last_modified'])
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            text = r.read().decode('utf-8', errors='replace')
+            if text.lstrip()[:15].lower().startswith(('<!doctype html', '<html')):
+                raise RuntimeError('got an HTML page, not a filter list')
+            os.makedirs(cache_dir, exist_ok=True)
+            with open(body_p, 'w', encoding='utf-8') as f:
+                f.write(text)
+            with open(meta_p, 'w') as f:
+                json.dump({'etag': r.headers.get('ETag'), 'last_modified': r.headers.get('Last-Modified')}, f)
+            return text, 'fetched'
+    except Exception as e:
+        if getattr(e, 'code', None) == 304:
+            return open(body_p, encoding='utf-8').read(), 'not modified'
+        if cached:
+            print('warning: %s: %s; using cached copy' % (url, e), file=sys.stderr)
+            return open(body_p, encoding='utf-8').read(), 'FAILED, used cache'
+        raise
+
+
+def parse_list(text, url, cache_dir, offline, depth=0):
+    """-> (rules, preprocessor_blocks, raw_line_count). Resolves same-origin `!#include`."""
+    rules, blocks, buf, depth_if, n = [], [], [], 0, 0
+    for raw in text.splitlines():
+        n += 1
+        s = raw.strip()
+        if s.startswith('!#include ') and not depth_if and depth < 3:
+            target = urllib.parse.urljoin(url, s.split(None, 1)[1]) if '://' in url \
+                else os.path.join(os.path.dirname(url), s.split(None, 1)[1])
+            if '://' in url and urllib.parse.urlparse(target).netloc != urllib.parse.urlparse(url).netloc:
+                continue  # uBO only honours same-origin includes
+            try:
+                r, b, c = parse_list(fetch(target, cache_dir, offline)[0], target, cache_dir, offline, depth + 1)
+                rules += r; blocks += b; n += c
+            except Exception as e:
+                print('warning: include %s: %s' % (target, e), file=sys.stderr)
+            continue
+        # `!#if` blocks are kept verbatim as units: reordering their lines would break them
+        if s.startswith('!#if'):
+            depth_if += 1
+        if depth_if:
+            if s and (not s.startswith('!') or s.startswith('!#')):
+                buf.append(s)
+            if s.startswith('!#endif'):
+                depth_if -= 1
+                if not depth_if:
+                    blocks.append('\n'.join(buf)); buf = []
+            continue
+        rules += normalize(s)
+    if depth_if:  # unterminated !#if: close it so it cannot swallow the rest of our list
+        blocks.append('\n'.join(buf + ['!#endif'] * depth_if))
+    return rules, blocks, n
+
+
+def read_lines(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding='utf-8') as f:
+        return [l.split(' #')[0].strip() for l in f if l.strip() and not l.lstrip().startswith('#')]
+
+
+def read_sources(path):
+    """sources.txt lines: `URL-or-path`, `subtract URL`, `override path`."""
+    out = []
+    for line in read_lines(path):
+        parts = line.split()
+        mode, loc = (parts[0], parts[1]) if parts[0] in ('subtract', 'override', 'add') and len(parts) > 1 \
+            else ('add', parts[0])
+        out.append((mode, loc))
+    return out
+
+
+# --- compile ----------------------------------------------------------------
+
+class Report:
+    def __init__(self):
+        self.counts, self.examples = Counter(), defaultdict(list)
+
+    def drop(self, reason, rule):
+        self.counts[reason] += 1
+        if len(self.examples[reason]) < 5:
+            self.examples[reason].append(rule)
+
+
+def compile_lists(loaded, protect):
+    """loaded: [(mode, name, rules, blocks)]. Pure function, returns everything to write."""
+    rep = Report()
+    origin = defaultdict(set)           # rule -> names of add/override sources
+    override, baseline, baseline_blocks = set(), set(), set()
+    blocks = {}
+    for mode, name, rules, blks in loaded:
+        if mode == 'subtract':
+            baseline.update(rules)
+            baseline_blocks.update(blks)
+            continue
+        for r in rules:
+            if r in origin:
+                rep.drop('duplicate', r)
+            origin[r].add(name)
+            if mode == 'override':
+                override.add(r)
+        for b in blks:
+            blocks.setdefault(b, name)
+
+    # 1. reject what is unusable or unsafe (your own overrides are never rejected)
+    rules = set()
+    for r in origin:
+        why = None if r in override else reject_reason(r, protect)
+        if why:
+            rep.drop(why, r)
+        else:
+            rules.add(r)
+
+    # 2. $badfilter, from any list including subtracted ones
+    def bf_target(r):
+        exc, pat, opts = split_net(r)
+        if opts and 'badfilter' in opts:
+            rest = [o for o in opts if o != 'badfilter']
+            return ('@@' if exc else '') + pat + ('$' + ','.join(rest) if rest else '')
+    for r in rules | baseline:
+        t = bf_target(r)
+        if t and t in rules and t not in override:
+            rules.discard(t)
+            rep.drop('disabled by $badfilter', t)
+
+    # 3. your overrides win: `@@||x^` unblocks x everywhere, `||x^` beats list exceptions
+    allow = {h for r in override if r.startswith('@@') and (h := pure_host(r))}
+    for r in list(rules):
+        if r in override:
+            continue
+        exc, pat, _ = split_net(r)
+        host, _ = anchored_host(pat)
+        if not exc and host and covered(host, allow):
+            rules.discard(r); rep.drop('unblocked by your override', r)
+        elif exc and r[2:] in override:
+            rules.discard(r); rep.drop('exception overridden by your block rule', r)
+
+    # 4. DNS views, built before subtraction (subtracted lists are browser-only)
+    dns_block = {pure_host(r) for r in rules if not r.startswith('@@') and pure_host(r)}
+    dns_allow = {pure_host(r) for r in rules | baseline if r.startswith('@@') and pure_host(r)}
+    dns_block = {h for h in dns_block if not IP_RE.match(h)}
+    hosts_out = sorted(h for h in dns_block if not covered(h, dns_allow))
+    hosts_file = [h for h in hosts_out if '.' in h]  # a bare TLD means nothing in a hosts file
+    # keep only the parents (||x^ covers subdomains in AdGuard Home / Pi-hole)
+    agh = {h for h in hosts_out if not any(p in dns_block and p not in dns_allow for p in parents(h)[1:])}
+    agh_exc = {a for a in dns_allow if any(p in agh for p in parents(a)[1:])}
+
+    # 5. redundant: something under a plain `||host^` block is already blocked
+    blocked_hosts = {pure_host(r) for r in rules if not r.startswith('@@') and pure_host(r)
+                     and split_net(r)[2] is None}
+    for r in list(rules):
+        exc, pat, opts = split_net(r)
+        if exc or r in override:
+            continue
+        host, pure = anchored_host(pat)
+        if not host:
+            continue
+        own = pure and opts is None
+        hit = parents(host)[1:] if own else parents(host)
+        if any(p in blocked_hosts for p in hit) and \
+                (opts is None or {o.lstrip('~').split('=')[0] for o in opts} <= SUBSET_OPTS):
+            rules.discard(r); rep.drop('redundant (covered by a broader block)', r)
+
+    # 6. subtract what your blocker already loads
+    for r in list(rules):
+        if r in baseline and r not in override:
+            rules.discard(r); rep.drop('already in a subtracted list', r)
+    out_blocks = sorted(b for b in blocks if b not in baseline_blocks)
+    contributed = Counter(n for r in rules for n in origin[r] if len(origin[r]) == 1)
+
+    # 7. merge cosmetic filters sharing a selector (only positive domain lists)
+    groups, final = defaultdict(set), []
+    for r in rules:
+        m = COSMETIC_RE.match(r) if not r.startswith(('|', '@@', '/')) else None
+        if m and m.group(1) and '~' not in m.group(1):
+            groups[(m.group(2), m.group(3))].update(m.group(1).split(','))
+        else:
+            final.append(r)
+    for (sep, body), doms in groups.items():
+        final.append(','.join(sorted(doms)) + sep + body)
+    rep.counts['merged cosmetic lines saved'] = len(rules) - len(final)
+
+    return {
+        'browser': sorted(final), 'blocks': out_blocks,
+        'dns': sorted('||%s^' % h for h in agh) + sorted('@@||%s^' % h for h in agh_exc),
+        'hosts': hosts_file, 'report': rep, 'contributed': contributed,
+    }
+
+
+# --- output -----------------------------------------------------------------
+
+def header(title, sources, n, expires='6 hours'):
+    now = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
+    lines = ['! Title: %s' % title, '! Version: %s' % time.strftime('%Y%m%d%H%M', time.gmtime()),
+             '! Last modified: %s' % now, '! Expires: %s' % expires, '! Rules: %d' % n,
+             '! Compiled by ublist from:']
+    lines += ['!   %s' % u for m, u in sources if m != 'subtract']
+    return '\n'.join(lines) + '\n'
+
+
+def write(path, text):
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
+        f.write(text)
+    os.replace(tmp, path)  # never leave a half-written list for subscribers
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('-s', '--sources', default=os.path.join(ROOT, 'sources.txt'))
+    ap.add_argument('-p', '--protect', default=os.path.join(ROOT, 'protect.txt'))
+    ap.add_argument('-o', '--out', default=os.path.join(ROOT, 'dist'))
+    ap.add_argument('--cache', default=os.path.join(ROOT, '.cache'))
+    ap.add_argument('--offline', action='store_true', help='use cached copies only')
+    a = ap.parse_args(argv)
+    t0 = time.time()
+    sources = read_sources(a.sources)
+
+    def load(src):
+        mode, loc = src
+        try:
+            text, status = fetch(loc, a.cache, a.offline)
+            rules, blocks, n = parse_list(text, loc, a.cache, a.offline)
+            return mode, loc, rules, blocks, n, status
+        except Exception as e:
+            print('error: %s: %s (skipped)' % (loc, e), file=sys.stderr)
+            return mode, loc, [], [], 0, 'FAILED: %s' % e
+
+    with ThreadPoolExecutor(8) as ex:
+        loaded = list(ex.map(load, sources))
+    if not any(l[2] for l in loaded if l[0] == 'add'):
+        sys.exit('error: no list could be loaded; refusing to publish an empty list')
+
+    res = compile_lists([(m, n, r, b) for m, n, r, b, _, _ in loaded], Protect(read_lines(a.protect)))
+    os.makedirs(a.out, exist_ok=True)
+    browser = res['browser'] + res['blocks']
+    write(os.path.join(a.out, 'ultimate.txt'),
+          '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List', sources, len(res['browser']))
+          + '\n'.join(browser) + '\n')
+    write(os.path.join(a.out, 'ultimate-dns.txt'),
+          header('Ultimate Adblock List (DNS)', sources, len(res['dns']), '12 hours') + '\n'.join(res['dns']) + '\n')
+    write(os.path.join(a.out, 'hosts.txt'),
+          header('Ultimate Adblock List (hosts)', sources, len(res['hosts']), '12 hours').replace('!', '#')
+          + ''.join('0.0.0.0 %s\n' % h for h in res['hosts']))
+
+    rep = res['report']
+    md = ['# Build report', '', 'Built %s in %.1fs.' % (time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), time.time() - t0), '',
+          '| Output | Rules |', '|---|---:|',
+          '| `ultimate.txt` (uBlock Origin, AdGuard, Brave) | %d (+%d conditional blocks) |' % (len(res['browser']), len(res['blocks'])),
+          '| `ultimate-dns.txt` (AdGuard Home, Pi-hole, Technitium) | %d |' % len(res['dns']),
+          '| `hosts.txt` (hosts file, routers) | %d |' % len(res['hosts']), '',
+          '## Sources', '', '| Mode | Source | Status | Lines | Rules | Only this list |', '|---|---|---|---:|---:|---:|']
+    for mode, loc, rules, _, n, status in loaded:
+        md.append('| %s | %s | %s | %d | %d | %s |' % (mode, loc, status, n, len(rules),
+                                                     '-' if mode == 'subtract' else res['contributed'].get(loc, 0)))
+    md += ['', '"Only this list" = rules in the final browser list that no other source provides.', '',
+           '## What was removed and why', '', '| Reason | Rules | Examples |', '|---|---:|---|']
+    for reason, c in rep.counts.most_common():
+        ex = ' '.join('`%s`' % e.replace('|', '\\|')[:80] for e in rep.examples.get(reason, [])[:3])
+        md.append('| %s | %d | %s |' % (reason, c, ex))
+    write(os.path.join(a.out, 'report.md'), '\n'.join(md) + '\n')
+    print('ultimate.txt: %d rules | ultimate-dns.txt: %d | hosts.txt: %d | %.1fs'
+          % (len(res['browser']), len(res['dns']), len(res['hosts']), time.time() - t0))
+
+
+if __name__ == '__main__':
+    main()

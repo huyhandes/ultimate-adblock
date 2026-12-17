@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "Checks dist/ultimate.txt with uBlock Origin's own parser and engine",
+  "dependencies": { "@gorhill/ubo-core": "0.1.30" }
+}

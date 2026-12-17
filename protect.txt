@@ -1,0 +1,23 @@
+# Domains no list is allowed to block outright (a whole-host block of the domain or any
+# of its parents is rejected, so a broken list can never ship `||com^` or `||google.com^`).
+# `*.domain` also protects every subdomain. Your override rules can still block them.
+google.com
+www.google.com
+youtube.com
+www.youtube.com
+m.youtube.com
+youtubei.googleapis.com
+*.googlevideo.com
+i.ytimg.com
+s.ytimg.com
+accounts.google.com
+github.com
+raw.githubusercontent.com
+microsoft.com
+login.microsoftonline.com
+apple.com
+icloud.com
+amazon.com
+wikipedia.org
+cloudflare.com
+whatsapp.net
