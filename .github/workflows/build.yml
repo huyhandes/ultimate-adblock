@@ -1,17 +1,25 @@
 name: build
 on:
   schedule:
-    - cron: '17 */6 * * *'   # every 6 hours; lists say "Expires: 6 hours" so blockers follow along
+    - cron: '17 */6 * * *'   # every 6 hours; the lists say "Expires: 6 hours" so blockers follow along
   workflow_dispatch:
   push:
     branches: [main]
     paths: [sources.txt, protect.txt, my-rules.txt, ublist.py, test_ublist.py, tools/**, .github/workflows/build.yml]
 permissions:
   contents: write
-concurrency: build
+concurrency:
+  group: build
+  cancel-in-progress: true
+env:
+  SING_BOX_VERSION: 1.12.0
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.fp.outputs.changed }}
+      tag: ${{ steps.fp.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -21,40 +29,103 @@ jobs:
           restore-keys: lists-
       - run: python3 -m unittest -q test_ublist
       - run: python3 ublist.py
-      - name: check every output format (round trip + the real dnsmasq, Unbound, BIND, Squid)
+      - name: sing-box binary rule-set (ultimate.srs)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq dnsmasq-base unbound bind9-utils squid python3-yaml >/dev/null
-          python3 tools/check_formats.py
-      - uses: actions/setup-node@v4
+          curl -sfL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz" | tar xz -C /tmp
+          /tmp/sing-box-${SING_BOX_VERSION}-linux-amd64/sing-box rule-set compile --output dist/ultimate.srs dist/sing-box.json
+      - name: fingerprint (rules only, timestamps ignored) and compare with the latest release
+        id: fp
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          for f in $(ls | grep -v -e report.md -e fingerprint.txt -e SHA256SUMS); do
+            printf '%s %s\n' "$(grep -av -e 'Version: ' -e 'Last modified: ' -e 'IN SOA ' "$f" | sed 's/"description":"[^"]*"//' | sha256sum | cut -c1-64)" "$f"
+          done > fingerprint.txt
+          sha256sum $(ls | grep -v SHA256SUMS) > SHA256SUMS
+          old=$(gh release download -R "$GITHUB_REPOSITORY" -p fingerprint.txt -O - 2>/dev/null || true)
+          if [ "$old" = "$(cat fingerprint.txt)" ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo 'no rule changes since the latest release'
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "tag=lists-$(date -u +%Y%m%d-%H%M)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
         with:
-          node-version: 22
+          name: dist
+          path: dist
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cache
+          path: .cache
+          retention-days: 1
+
+  # the three checks run in parallel; a release only happens if all pass
+  check-formats:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends dnsmasq-base unbound bind9-utils squid python3-yaml >/dev/null
+          curl -sfL "https://github.com/SagerNet/sing-box/releases/download/v${SING_BOX_VERSION}/sing-box-${SING_BOX_VERSION}-linux-amd64.tar.gz" | tar xz -C /tmp
+      - run: SING_BOX=/tmp/sing-box-${SING_BOX_VERSION}-linux-amd64/sing-box python3 tools/check_formats.py
+
+  check-ubo:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: cache, path: .cache }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
       - run: npm install --prefix tools --no-audit --no-fund
-      # fails the build (nothing is published) if uBO itself would reject >0.1% of the list
+      # fails if uBO would reject >0.1% of the list; compares verdicts with the source lists
       - run: node --expose-gc tools/verify.mjs --compare
-      # proves YouTube ad blocking with uBO's real scriptlet code in Chromium; blocks publishing if it fails
-      - name: youtube check
-        run: |
+
+  check-youtube:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - uses: actions/download-artifact@v4
+        with: { name: cache, path: .cache }
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1
+      - run: |
           git clone -q --depth 1 --filter=blob:none --sparse https://github.com/gorhill/uBlock.git /tmp/ublock
           git -C /tmp/ublock sparse-checkout set src/js/resources
           npm install --prefix tools --no-audit --no-fund --no-save playwright@1
           npx --prefix tools playwright install --with-deps chromium
-          node tools/youtube-check.mjs --ublock /tmp/ublock
-      # dist/ goes to a single-commit `lists` branch so the repo history doesn't grow by ~180 MB a build
-      - name: publish to the lists branch if any rule changed
+      - run: node tools/youtube-check.mjs --ublock /tmp/ublock
+
+  release:
+    needs: [build, check-formats, check-ubo, check-youtube]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist }
+      - name: publish release, keep the 10 newest
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
-          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          if git fetch -q --depth 1 origin lists; then
-            mkdir -p /tmp/old && git archive FETCH_HEAD | tar -x -C /tmp/old
-            if diff -r -q -I 'Version: \|Last modified: \|IN SOA \|"description"' -x report.md /tmp/old dist >/dev/null; then
-              echo 'no rule changes'; exit 0
-            fi
-          fi
-          cd dist
-          git init -q -b lists
-          git add -A
-          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-            commit -q -m "Lists $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push -q -f "$remote" lists
+          gh release create "$TAG" dist/* -R "$GITHUB_REPOSITORY" --title "Lists $TAG" --notes-file dist/report.md --latest
+          gh release list -R "$GITHUB_REPOSITORY" --limit 100 --json tagName -q '.[].tagName' | grep '^lists-' | tail -n +11 |
+            xargs -r -I{} gh release delete {} -R "$GITHUB_REPOSITORY" --yes --cleanup-tag

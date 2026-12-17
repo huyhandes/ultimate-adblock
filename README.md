@@ -7,8 +7,13 @@ formats: browsers, DNS servers, hosts files, proxies, routers, firewalls, and iO
 
 ## Use it
 
-CI publishes every file to the `lists` branch. Subscribe to its raw URL:
-`https://raw.githubusercontent.com/<you>/<repo>/lists/<file>`
+Every file is a release asset, rebuilt every 6 hours. Subscribe to the URL that always points
+at the newest release:
+
+`https://github.com/huyhandes/ultimate-adblock/releases/latest/download/<file>`
+
+for example `…/releases/latest/download/ultimate.txt`. Each release also has `SHA256SUMS` and
+`report.md`, which is also the release notes.
 
 | Where | File | How |
 |---|---|---|
@@ -25,7 +30,7 @@ CI publishes every file to the `lists` branch. Subscribe to its raw URL:
 | **Clash / mihomo** | `clash.yaml` | `rule-providers` with `behavior: domain`, rule `RULE-SET,ultimate,REJECT`. |
 | **Surge, Shadowrocket, Loon, Stash, Egern** | `surge.list` | `RULE-SET,<url>,REJECT`. |
 | **Quantumult X** | `quantumultx.list` | Add as a filter resource. |
-| **sing-box** | `sing-box.json` | Rule-set source (`sing-box rule-set compile` for `.srs`). |
+| **sing-box** | `ultimate.srs` (binary), `sing-box.json` (source) | Remote rule-set, see below. |
 | **Little Snitch** (macOS) | `littlesnitch.lsrules` | Rule Group Subscriptions → Subscribe. |
 | **Squid** | `squid.acl` | `acl ads dstdomain "/path/squid.acl"` + `http_access deny ads`. |
 | **Privoxy** | `privoxy.action` | `actionsfile /path/privoxy.action`. |
@@ -43,6 +48,28 @@ allowed domain is replaced by its blocked subdomains, so nothing allowed gets bl
 For the lowest latency, use both: `ultimate-dns.txt` on your DNS server stops most ad and tracker
 domains before a connection is even made, and `ultimate.txt` in the browser handles everything
 DNS can't see (page elements, scriptlets, URL paths).
+
+### sing-box
+
+`ultimate.srs` is compiled by sing-box itself in CI. It's checked there: a listed domain's
+subdomain must match. It was also tested live: sing-box 1.12 answered NXDOMAIN for a listed
+domain and its subdomains, and passed clean domains on to the upstream. Config (sing-box 1.11+):
+
+```json
+{
+  "dns": {
+    "rules": [{ "rule_set": "ultimate", "action": "predefined", "rcode": "NXDOMAIN" }]
+  },
+  "route": {
+    "rule_set": [{
+      "tag": "ultimate", "type": "remote", "format": "binary",
+      "url": "https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.srs",
+      "update_interval": "6h"
+    }],
+    "rules": [{ "rule_set": "ultimate", "action": "reject" }]
+  }
+}
+```
 
 ## YouTube ads
 
@@ -170,7 +197,7 @@ in uBO, 107 badfiltered, 53 unusable.
 ## Build it yourself
 
 ```bash
-python3 ublist.py                                        # Python 3.9+, no dependencies; ~15 s, all 18 formats
+python3 ublist.py                                        # Python 3.9+, no dependencies; ~7.5 s, all 18 formats
 ```
 
 ```bash
@@ -196,11 +223,20 @@ node tools/youtube-check.mjs --ublock <path to a gorhill/uBlock checkout>   # ne
 `--offline` rebuilds from the cache. Downloads use ETag / Last-Modified. If a list is down, its
 last good copy is used. If no list loads, nothing is published.
 
-`.github/workflows/build.yml` rebuilds every 6 hours. It runs the unit tests, the format check
-(round trip plus the real dnsmasq, Unbound, BIND and Squid), the uBO engine check and the YouTube
-check. If any fail, nothing is published. Otherwise it force-pushes `dist/` as a single commit to
-the `lists` branch, only when rules actually changed, so the repo history stays small. Enable
-Actions with write permission on your repo.
+`.github/workflows/build.yml` rebuilds every 6 hours, on every push that touches the code or
+lists, and on demand.
+
+1. **build** (~30 s): unit tests, `ublist.py`, `ultimate.srs` via sing-box, then a fingerprint of
+   the rules (timestamps ignored). Scheduled runs stop here if nothing changed since the latest
+   release.
+2. **check-formats**, **check-ubo** and **check-youtube** run in parallel on the build's output:
+   the format round trip with the real dnsmasq / Unbound / BIND / Squid / sing-box, uBO's engine
+   check, and the YouTube check.
+3. **release**: only if all three pass. Publishes a `lists-YYYYMMDD-HHMM` release marked latest
+   and keeps the 10 newest.
+
+Speed: list parsing and output writing run in parallel processes, and per-rule facts are computed
+once. A full build of 516k input rules into 18 formats takes ~7.5 s on 4 cores (it was ~15 s).
 
 ## Licence note
 

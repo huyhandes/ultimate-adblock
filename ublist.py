@@ -25,6 +25,7 @@ import argparse
 import gzip
 import hashlib
 import json
+import multiprocessing
 import os
 import re
 import sys
@@ -44,6 +45,7 @@ HOST_RE = re.compile(r'^(?=.{1,253}$)[a-z0-9_](?:[a-z0-9_-]*[a-z0-9_])?(?:\.[a-z
 OPTS_RE = re.compile(r'^[A-Za-z0-9_~=,|.*:\-]+$')
 ANCHOR_RE = re.compile(r'^\|\|([a-z0-9_.-]+)(?=[\^/]|$)')
 IP_RE = re.compile(r'^\d+\.\d+\.\d+\.\d+$')
+PURE_RE = re.compile(r'\|\|([a-z0-9_.-]+)\^')  # the dominant rule shape: fast paths below
 
 # --- other input formats, all mapped onto `||host^` / `@@||host^` ---
 SINK_IPS = {'', '0.0.0.0', '127.0.0.1', '::', '::1', '#'}
@@ -177,6 +179,8 @@ def normalize_other(line):
 def normalize(line):
     """One raw list line -> list of normalised rules (empty for comments/garbage)."""
     line = line.strip().lstrip('\ufeff')
+    if line[:2] == '||' and line[-1:] == '^' and PURE_RE.fullmatch(line.lower()):
+        return [line.lower()]
     if not line or line[0] in '!;' or (line[0] == '[' and line[-1] == ']'):
         return []
     if line[0] == '#' and not COSMETIC_RE.match(line):
@@ -246,8 +250,16 @@ def parents(host):
     return ['.'.join(parts[i:]) for i in range(len(parts))]
 
 
-def covered(host, domains):
-    return any(p in domains for p in parents(host))
+def covered(host, domains, strict=False):
+    """Is host (unless strict) or any parent domain of it in domains? Hot path: no lists built."""
+    if not strict and host in domains:
+        return True
+    i = host.find('.')
+    while i >= 0:
+        if host[i + 1:] in domains:
+            return True
+        i = host.find('.', i + 1)
+    return False
 
 
 # --- protection / rejection ---------------------------------------------------
@@ -272,6 +284,10 @@ class Protect:
 
 
 def reject_reason(rule, protect):
+    m = PURE_RE.fullmatch(rule)
+    if m:
+        host = m.group(1).rstrip('.')
+        return 'too broad' if len(host) < 3 else 'blocks a protected domain' if protect.blocks(host) else None
     if rule.startswith('[$'):
         return 'ABP/AdGuard-only syntax'
     if COSMETIC_RE.match(rule) and not rule.startswith(('|', '@@', '/')):
@@ -521,13 +537,15 @@ def compile_lists(loaded, protect):
         else:
             rules.add(r)
 
+    ph = {r: pure_host(r) for r in rules}  # computed once, used by every step below
+
     # 2. $badfilter, from any list including subtracted ones
     def bf_target(r):
         exc, pat, opts = split_net(r)
         if opts and 'badfilter' in opts:
             rest = [o for o in opts if o != 'badfilter']
             return ('@@' if exc else '') + pat + ('$' + ','.join(rest) if rest else '')
-    for r in rules | baseline:
+    for r in [r for r in rules | baseline if 'badfilter' in r]:
         t = bf_target(r)
         if t and t in rules and t not in override:
             rules.discard(t)
@@ -535,7 +553,7 @@ def compile_lists(loaded, protect):
 
     # 3. your overrides win: `@@||x^` unblocks x everywhere, `||x^` beats list exceptions
     allow = {h for r in override if r.startswith('@@') and (h := pure_host(r))}
-    for r in list(rules):
+    for r in list(rules) if override else []:
         if r in override:
             continue
         exc, pat, _ = split_net(r)
@@ -546,33 +564,32 @@ def compile_lists(loaded, protect):
             rules.discard(r); rep.drop('exception overridden by your block rule', r)
 
     # 4. DNS views, built before subtraction (subtracted lists are browser-only)
-    dns_block = {pure_host(r) for r in rules if not r.startswith('@@') and pure_host(r)}
-    dns_allow = {pure_host(r) for r in rules | baseline if r.startswith('@@') and pure_host(r)}
+    dns_block = {h for r in rules if (h := ph[r]) and not r.startswith('@@')}
+    dns_allow = {h for r in rules if r.startswith('@@') and (h := ph[r])} | \
+                {h for r in baseline if r.startswith('@@') and (h := pure_host(r))}
     dns_block = {h for h in dns_block if not IP_RE.match(h)}
     hosts_out = sorted(h for h in dns_block if not covered(h, dns_allow))
     hosts_file = [h for h in hosts_out if '.' in h]  # a bare TLD means nothing in a hosts file
     # keep only the parents (||x^ covers subdomains in AdGuard Home / Pi-hole)
-    agh = {h for h in hosts_out if not any(p in dns_block and p not in dns_allow for p in parents(h)[1:])}
-    agh_exc = {a for a in dns_allow if any(p in agh for p in parents(a)[1:])}
+    blocking = dns_block - dns_allow
+    agh = {h for h in hosts_out if not covered(h, blocking, strict=True)}
+    agh_exc = {a for a in dns_allow if covered(a, agh, strict=True)}
     # formats with "domain + subdomains" semantics but no exceptions: never block an
     # ancestor of an allowed domain, block its blocked descendants individually instead
     allow_anc = {p for a in dns_allow for p in parents(a)[1:]}
     cand = {h for h in hosts_out if h not in allow_anc}
-    suffix = sorted(h for h in cand if not any(p in cand for p in parents(h)[1:]))
+    suffix = sorted(h for h in cand if not covered(h, cand, strict=True))
 
     # 5. redundant: something under a plain `||host^` block is already blocked
-    blocked_hosts = {pure_host(r) for r in rules if not r.startswith('@@') and pure_host(r)
-                     and split_net(r)[2] is None}
+    blocked_hosts = {h for r in rules if (h := ph[r]) and r.startswith('||') and '$' not in r}
     for r in list(rules):
-        exc, pat, opts = split_net(r)
-        if exc or r in override:
+        if r[0] != '|' or r in override:  # only `||host…` block rules can be covered
             continue
+        exc, pat, opts = split_net(r)
         host, pure = anchored_host(pat)
         if not host:
             continue
-        own = pure and opts is None
-        hit = parents(host)[1:] if own else parents(host)
-        if any(p in blocked_hosts for p in hit) and \
+        if covered(host, blocked_hosts, strict=pure and opts is None) and \
                 (opts is None or {o.lstrip('~').split('=')[0] for o in opts} <= SUBSET_OPTS):
             rules.discard(r); rep.drop('redundant (covered by a broader block)', r)
 
@@ -595,10 +612,12 @@ def compile_lists(loaded, protect):
         final.append(','.join(sorted(doms)) + sep + body)
     rep.counts['merged cosmetic lines saved'] = len(rules) - len(final)
 
+    final.sort()
+    roots, exceptions = sorted(agh), sorted(agh_exc)
     return {
-        'browser': sorted(final), 'blocks': out_blocks, 'abp': sorted(filter(None, map(abp_rule, final))),
-        'roots': sorted(agh), 'exceptions': sorted(agh_exc), 'suffix': suffix,
-        'dns': sorted('||%s^' % h for h in agh) + sorted('@@||%s^' % h for h in agh_exc),
+        'browser': final, 'blocks': out_blocks, 'abp': [x for x in map(abp_rule, final) if x],
+        'roots': roots, 'exceptions': exceptions, 'suffix': suffix,
+        'dns': ['||%s^' % h for h in roots] + ['@@||%s^' % h for h in exceptions],
         'hosts': hosts_file, 'report': rep, 'contributed': contributed,
     }
 
@@ -623,7 +642,7 @@ def rpz(res, hdr):
 
 def safari(res, sources, size=150000):
     """Safari / iOS content blockers: domain blocks, split to stay under Safari's rule limit."""
-    rx = lambda h: '^[^:]+://+([^:/]+\\.)?%s[:/]' % re.escape(h).replace('\\-', '-')
+    rx = lambda h: '^[^:]+://+([^:/]+\\.)?%s[:/]' % h.replace('.', '\\.')  # hosts are [a-z0-9_.-] only
     exc = [{'trigger': {'url-filter': rx(h)}, 'action': {'type': 'ignore-previous-rules'}} for h in res['exceptions']]
     roots, step = res['roots'], size - len(exc)
     return {'safari-%d.json' % (i // step + 1): json.dumps(
@@ -684,6 +703,26 @@ FORMATS = {
 }
 
 
+def load(mode, loc, cache, offline):
+    try:
+        text, status = fetch(loc, cache, offline)
+        rules, blocks, n = parse_list(text, loc, cache, offline)
+        return mode, loc, rules, blocks, n, status
+    except Exception as e:
+        print('error: %s: %s (skipped)' % (loc, e), file=sys.stderr)
+        return mode, loc, [], [], 0, 'FAILED: %s' % e
+
+
+_JOB = None
+
+
+def write_format(name):
+    res, sources, out_dir = _JOB
+    out = FORMATS[name][2](res, sources)
+    for fname, text in (out.items() if isinstance(out, dict) else [(name, out)]):
+        write(os.path.join(out_dir, fname), text)
+
+
 def write(path, text):
     tmp = path + '.tmp'
     with open(tmp, 'w', encoding='utf-8', newline='\n') as f:
@@ -704,18 +743,13 @@ def main(argv=None):
     t0 = time.time()
     sources = read_sources(a.sources)
 
-    def load(src):
-        mode, loc = src
-        try:
-            text, status = fetch(loc, a.cache, a.offline)
-            rules, blocks, n = parse_list(text, loc, a.cache, a.offline)
-            return mode, loc, rules, blocks, n, status
-        except Exception as e:
-            print('error: %s: %s (skipped)' % (loc, e), file=sys.stderr)
-            return mode, loc, [], [], 0, 'FAILED: %s' % e
-
-    with ThreadPoolExecutor(8) as ex:
-        loaded = list(ex.map(load, sources))
+    jobs = [(mode, loc, a.cache, a.offline) for mode, loc in sources]
+    try:  # parsing is CPU-bound: one process per list beats GIL-bound threads
+        with multiprocessing.get_context('fork').Pool(min(len(jobs), 2 * (os.cpu_count() or 1))) as pool:
+            loaded = pool.starmap(load, jobs)
+    except ValueError:  # no fork (Windows)
+        with ThreadPoolExecutor(8) as ex:
+            loaded = list(ex.map(lambda j: load(*j), jobs))
     if not any(l[2] for l in loaded if l[0] == 'add'):
         sys.exit('error: no list could be loaded; refusing to publish an empty list')
 
@@ -725,10 +759,15 @@ def main(argv=None):
     unknown = set(wanted) - set(FORMATS)
     if unknown:
         sys.exit('error: unknown format(s) %s; choose from %s' % (', '.join(sorted(unknown)), ', '.join(FORMATS)))
-    for name in wanted:
-        out = FORMATS[name][2](res, sources)
-        for fname, text in (out.items() if isinstance(out, dict) else [(name, out)]):
-            write(os.path.join(a.out, fname), text)
+    global _JOB
+    _JOB = (res, sources, a.out)
+    try:  # forked workers share `res` copy-on-write: no pickling of 300k-entry lists
+        ctx = multiprocessing.get_context('fork')
+        with ctx.Pool(min(len(wanted), os.cpu_count() or 1)) as pool:
+            pool.map(write_format, wanted)
+    except ValueError:  # no fork (Windows): one by one
+        for name in wanted:
+            write_format(name)
 
     rep = res['report']
     md = ['# Build report', '', 'Built %s in %.1fs.' % (time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), time.time() - t0), '',

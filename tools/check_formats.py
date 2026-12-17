@@ -6,6 +6,7 @@
 Usage: python3 tools/check_formats.py [dist]   (exit 1 on any failure)"""
 import glob
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -35,16 +36,21 @@ def domains(*files):
     return got
 
 
-# 1. round trip
-exact, roots = domains(D + '/hosts.txt'), domains(D + '/ultimate-dns.txt')
-suffix = domains(D + '/wildcard.txt')
-want = {'domains.txt': exact, 'dnsmasq.conf': roots, 'unbound.conf': roots, 'rpz.zone': roots}
+# 1. round trip (files parsed in parallel processes)
+kind = {'hosts.txt': 'exact', 'domains.txt': 'exact', 'ultimate-dns.txt': 'roots', 'dnsmasq.conf': 'roots',
+        'unbound.conf': 'roots', 'rpz.zone': 'roots', 'wildcard.txt': 'suffix'}
 for f in ('clash.yaml', 'surge.list', 'quantumultx.list', 'sing-box.json', 'littlesnitch.lsrules',
           'squid.acl', 'privoxy.action', 'mikrotik.rsc'):
-    want[f] = suffix
-for f, w in want.items():
-    check(domains(os.path.join(D, f)) == w, 'round trip %-22s %d domains' % (f, len(w[0])))
-check(domains(*glob.glob(D + '/safari-*.json')) == roots, 'round trip safari-*.json')
+    kind[f] = 'suffix'
+safari = sorted(glob.glob(D + '/safari-*.json'))
+with multiprocessing.get_context('fork').Pool() as pool:
+    got = dict(zip(list(kind) + ['safari'], pool.starmap(domains, [(os.path.join(D, f),) for f in kind] + [safari])))
+exact, roots, suffix = got['hosts.txt'], got['ultimate-dns.txt'], got['wildcard.txt']
+want = {'exact': exact, 'roots': roots, 'suffix': suffix}
+for f, k in kind.items():
+    if f not in ('hosts.txt', 'ultimate-dns.txt', 'wildcard.txt'):
+        check(got[f] == want[k], 'round trip %-22s %d domains' % (f, len(want[k][0])))
+check(got['safari'] == roots, 'round trip safari-*.json')
 covers = [a for a in roots[1] if any(a == s or a.endswith('.' + s) for s in suffix[0])]
 check(not covers, 'suffix formats (no exception syntax) never block an allowed domain (%d checked)' % len(roots[1]))
 
@@ -71,25 +77,37 @@ for f, pat in [('surge.list', r'DOMAIN-SUFFIX,[a-z0-9_.-]+'), ('quantumultx.list
 
 
 # 3. the real programs
-def run(name, cmd, **kw):
+def run(name, cmd, expect=None):
+    """-> (name, ok or None if not installed, detail). Runs in a thread; checked in the main thread."""
     if not shutil.which(cmd[0]):
-        print('SKIP  %s (%s not installed)' % (name, cmd[0]))
-        return
-    p = subprocess.run(cmd, capture_output=True, text=True, timeout=600, **kw)
-    out = (p.stdout + p.stderr).strip().splitlines()
-    check(p.returncode == 0 and not any(re.search(r'\b(ERROR|FATAL)\b', l) for l in out),
-          '%s accepts it%s' % (name, '' if p.returncode == 0 else ': ' + ' | '.join(out[-2:])))
+        return name, None, '%s not installed' % cmd[0]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+    out = (p.stdout + p.stderr).strip()
+    ok = p.returncode == 0 and not re.search(r'\b(ERROR|FATAL)\b', out) and (expect is None or expect in out)
+    return name, ok, '' if ok else ': ' + ' | '.join(out.splitlines()[-2:])
 
 
 absd = os.path.abspath(D)
 with tempfile.TemporaryDirectory() as t:
-    run('dnsmasq', ['dnsmasq', '--test', '--conf-file=' + absd + '/dnsmasq.conf'])
     open(t + '/u.conf', 'w').write('server:\n  chroot: ""\n  username: ""\n  directory: "%s"\n  use-syslog: no\n'
                                    'include: "%s/unbound.conf"\n' % (t, absd))
-    run('unbound-checkconf', ['unbound-checkconf', t + '/u.conf'])
-    run('named-checkzone (BIND RPZ)', ['named-checkzone', '-q', 'rpz.local', absd + '/rpz.zone'])
     open(t + '/s.conf', 'w').write('http_port 3128\nacl ads dstdomain "%s/squid.acl"\nhttp_access deny ads\n' % absd)
-    run('squid -k parse', ['squid', '-k', 'parse', '-f', t + '/s.conf'])
+    sb = os.environ.get('SING_BOX', 'sing-box')
+    jobs = [('dnsmasq', ['dnsmasq', '--test', '--conf-file=' + absd + '/dnsmasq.conf']),
+            ('unbound-checkconf', ['unbound-checkconf', t + '/u.conf']),
+            ('named-checkzone (BIND RPZ)', ['named-checkzone', '-q', 'rpz.local', absd + '/rpz.zone']),
+            ('squid -k parse', ['squid', '-k', 'parse', '-f', t + '/s.conf'])]
+    if os.path.exists(D + '/ultimate.srs'):
+        probe = sorted(suffix[0])[0]  # `match` exits 0 either way: require the match line
+        jobs.append(('sing-box matches sub.%s in ultimate.srs' % probe,
+                     [sb, 'rule-set', 'match', '-f', 'binary', absd + '/ultimate.srs', 'sub.' + probe], 'match rules'))
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(len(jobs)) as ex:
+        for name, ok, detail in ex.map(lambda j: run(*j), jobs):
+            if ok is None:
+                print('SKIP  %s (%s)' % (name, detail))
+            else:
+                check(ok, '%s accepts it%s' % (name, detail) if 'sing-box' not in name else name + detail)
 
 print('\n%s' % ('%d check(s) failed' % failed if failed else 'all format checks passed'))
 sys.exit(1 if failed else 0)
