@@ -179,8 +179,8 @@ lists. Results with the default `sources.txt`:
 
 | | 4 lists separately | `ultimate.txt` |
 |---|---:|---:|
-| Engine load time | 2.2 s | **1.5 s** |
-| Match time per request | ~3 µs | ~3 µs (same) |
+| Engine load time | 2.2 s | 1.5 s on a 4-core dev box; 2.3 s vs 2.2 s on a GitHub runner (no gain there) |
+| Match time per request | ~3–4 µs | ~3–3.5 µs |
 | Requests with a different verdict | | **0 of 100,961** |
 | Rules uBO's parser rejects | | 1 of 343,661 |
 
