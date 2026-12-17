@@ -59,6 +59,7 @@ jobs:
         with:
           name: cache
           path: .cache
+          include-hidden-files: true   # .cache is a dot-dir: skipped by default
           retention-days: 1
 
   # the three checks run in parallel; a release only happens if all pass
