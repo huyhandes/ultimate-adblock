@@ -33,6 +33,28 @@ built-in lists, never from a list you add. So `sources.txt` marks those lists `s
 keep them enabled in uBO, where they work, and `ultimate.txt` adds everything else on top
 without loading any rule twice. Nothing to configure: that's uBO's default setup.
 
+**Proof, every build:** `tools/youtube-check.mjs` takes the YouTube rules, builds them with
+uBlock Origin's own scriptlet source code the way uBO injects them, and runs them in Chromium.
+The test page serves an ad-laden YouTube player response, both as the first-load
+`ytInitialPlayerResponse` and as the `fetch('/youtubei/v1/player')` call every later video makes.
+It also checks YouTube ad and tracking requests, and the playback requests that must stay
+untouched, in uBO's network engine. CI won't publish if it fails. Current result:
+
+| Check | `ultimate.txt` alone | + uBO built-in lists (recommended) |
+|---|---|---|
+| 7 YouTube ad/tracking requests blocked | ✅ | ✅ (5 of them only thanks to `ultimate.txt`) |
+| Playback, thumbnails, player API not blocked | ✅ | ✅ |
+| First video: ad schedule stripped | ✅ (`set-constant` rules shipped in the list) | ✅ |
+| Next videos: ad schedule stripped from `/player` fetch | ❌ needs the blocker's own YouTube rules | ✅ |
+
+An empty list fails 13 of these checks, so the test can tell the difference.
+
+AdGuard and Brave ship their own YouTube rules, like uBO does. Keep their default filters on.
+
+The test page reproduces how YouTube delivers ads, not youtube.com itself. YouTube changes its
+player often, and the uBO team updates Quick fixes within hours. That's why those rules stay in
+uBO's own fast-updating list.
+
 Chrome with Manifest V3 runs only *uBO Lite*, which can't add custom lists. On Chrome, use Brave,
 or AdGuard's MV3 extension. Firefox with uBO is the strongest option.
 
@@ -108,10 +130,14 @@ python3 -m unittest test_ublist
 npm install --prefix tools && node tools/verify.mjs --compare
 ```
 
+```bash
+node tools/youtube-check.mjs --ublock <path to a gorhill/uBlock checkout>   # needs Playwright + Chromium
+```
+
 `--offline` rebuilds from the cache. Downloads use ETag / Last-Modified. If a list is down, its
 last good copy is used. If no list loads, nothing is published.
 
-`.github/workflows/build.yml` rebuilds every 6 hours. It runs the tests and the uBO check, and
+`.github/workflows/build.yml` rebuilds every 6 hours. It runs the tests, the uBO check and the YouTube check, and
 commits `dist/` only when rules actually change. Enable Actions with write permission on your
 repo.
 

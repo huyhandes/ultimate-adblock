@@ -27,6 +27,14 @@ jobs:
       - run: npm install --prefix tools --no-audit --no-fund
       # fails the build (nothing is published) if uBO itself would reject >0.1% of the list
       - run: node --expose-gc tools/verify.mjs --compare
+      # proves YouTube ad blocking with uBO's real scriptlet code in Chromium; blocks publishing if it fails
+      - name: youtube check
+        run: |
+          git clone -q --depth 1 --filter=blob:none --sparse https://github.com/gorhill/uBlock.git /tmp/ublock
+          git -C /tmp/ublock sparse-checkout set src/js/resources
+          npm install --prefix tools --no-audit --no-fund --no-save playwright@1
+          npx --prefix tools playwright install --with-deps chromium
+          node tools/youtube-check.mjs --ublock /tmp/ublock
       - name: publish if any rule changed
         run: |
           git config user.name 'github-actions[bot]'
