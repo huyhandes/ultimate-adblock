@@ -1,7 +1,7 @@
 name: build
 on:
   schedule:
-    - cron: '17 */6 * * *'   # every 6 hours; the lists say "Expires: 6 hours" so blockers follow along
+    - cron: '17 3 * * *'   # daily at 03:17 UTC; the lists say "Expires: 1 day" so blockers follow along
   workflow_dispatch:
   push:
     branches: [main]

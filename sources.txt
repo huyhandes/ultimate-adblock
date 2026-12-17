@@ -15,6 +15,76 @@ https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/e
 # HaGeZi Multi PRO: ads, trackers, telemetry, malware, scams (DNS-grade domain list)
 https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/pro.txt
 
+# --- more from uBlock Origin's catalogue ---------------------------------------
+# Skipped as duplicates: AdGuard – Ads (subset of AdGuard Base above), EasyList and
+# EasyPrivacy (above), uBO's own lists 1-5 (subtracted below), the second copy of
+# uBlock Cookie Notices. uBlock filters – Experimental left out on purpose.
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/11.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy-removeparam.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/lan-block.txt
+https://malware-filter.gitlab.io/urlhaus-filter/urlhaus-filter-agh-online.txt
+https://malware-filter.gitlab.io/phishing-filter/phishing-filter-agh.txt
+https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext
+https://someonewhocares.org/hosts/hosts
+
+# --- annoyances ---------------------------------------------------------------
+https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/18.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-cookies.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/19.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/20.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/21.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/22.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/4.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-social.txt
+https://secure.fanboy.co.nz/fanboy-antifacebook.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-newsletters.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-notifications.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-chat.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-ai.txt
+https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easylist-annoyances.txt
+
+# --- regional -----------------------------------------------------------------
+https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt
+https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt
+https://stanev.org/abp/adblock_bg.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt
+https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt
+https://easylist.to/easylistgermany/easylistgermany.txt
+https://ubo-et.lepik.io/list.txt
+https://easylist-downloads.adblockplus.org/Liste_AR.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/9.txt
+https://easylist-downloads.adblockplus.org/easylistspanish.txt
+https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/16.txt
+https://www.void.gr/kargig/void-gr-filters.txt
+https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt
+https://raw.githubusercontent.com/hufilter/hufilter/gh-pages/hufilter-ublock.txt
+https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt
+https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt
+https://easylist-downloads.adblockplus.org/indianlist.txt
+https://raw.githubusercontent.com/PersianBlocker/PersianBlocker/main/PersianBlocker.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt
+https://easylist-downloads.adblockplus.org/easylistitaly.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/7.txt
+https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt
+https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt
+https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt
+https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/8.txt
+https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt
+https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt
+https://hole.cert.pl/domains/v2/domains_ublock.txt
+https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt
+https://raw.githubusercontent.com/easylist/ruadlist/master/RuAdList-uBO.txt
+https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt
+https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt
+https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt
+https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/13.txt
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/23.txt
+
 # --- yours --------------------------------------------------------------------
 override my-rules.txt
 

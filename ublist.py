@@ -304,6 +304,8 @@ def reject_reason(rule, protect):
         return None
     exc, pat, opts = split_net(rule)
     names = {o.lstrip('~').split('=')[0] for o in opts or []}
+    if opts is None and re.search(r'[$,](?:replace|urlskip|uritransform)=', rule):
+        return 'needs trusted list (uBO ignores it here)'  # value has chars split_net won't split on
     if names - UBO_OPTS and not all(n.strip('_') == '' for n in names - UBO_OPTS):
         return 'unsupported option'
     if 'match-case' in names and not (len(pat) > 1 and pat[0] == '/' and pat[-1] == '/'):
@@ -567,7 +569,8 @@ def compile_lists(loaded, protect):
     dns_block = {h for r in rules if (h := ph[r]) and not r.startswith('@@')}
     dns_allow = {h for r in rules if r.startswith('@@') and (h := ph[r])} | \
                 {h for r in baseline if r.startswith('@@') and (h := pure_host(r))}
-    dns_block = {h for h in dns_block if not IP_RE.match(h)}
+    # single labels (`||adw^`) are TLDs or typos: fine in a browser, a whole TLD in DNS
+    dns_block = {h for h in dns_block if '.' in h and not IP_RE.match(h)}
     hosts_out = sorted(h for h in dns_block if not covered(h, dns_allow))
     hosts_file = [h for h in hosts_out if '.' in h]  # a bare TLD means nothing in a hosts file
     # keep only the parents (||x^ covers subdomains in AdGuard Home / Pi-hole)
@@ -624,7 +627,7 @@ def compile_lists(loaded, protect):
 
 # --- output -----------------------------------------------------------------
 
-def header(title, sources, n, c='!', expires='12 hours'):
+def header(title, sources, n, c='!', expires='1 day'):
     lines = ['Title: %s' % title, 'Version: %s' % time.strftime('%Y%m%d%H%M', time.gmtime()),
              'Last modified: %s' % time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()),
              'Expires: %s' % expires, 'Entries: %d' % n, 'Compiled by ublist from:']

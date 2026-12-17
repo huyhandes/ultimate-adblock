@@ -52,6 +52,7 @@ class Reject(unittest.TestCase):
     def test_reasons(self):
         self.assertEqual(reject_reason('example.com#%#alert(1)', P), 'ABP/AdGuard-only syntax')
         self.assertEqual(reject_reason('example.com$$script', P), 'ABP/AdGuard-only syntax')
+        self.assertEqual(reject_reason('||a.com/x$doc,uritransform=/x\\/y//', P), 'needs trusted list (uBO ignores it here)')
         self.assertEqual(reject_reason('x.com##+js(trusted-set-cookie, a, b)', P),
                          'needs trusted list (uBO ignores it here)')
         self.assertEqual(reject_reason('||x.com^$cookie', P), 'unsupported option')
@@ -111,11 +112,12 @@ class Resolve(unittest.TestCase):
         self.assertIn('~c.com##.ad', r['browser'])
 
     def test_dns_views(self):
-        r = build(['||x.com^', '||a.x.com^', '@@||ok.x.com^', '||y.com^$third-party', '||1.2.3.4^'])
+        r = build(['||x.com^', '||a.x.com^', '@@||ok.x.com^', '||y.com^$third-party', '||1.2.3.4^', '||adw^'])
         self.assertEqual(r['hosts'], ['a.x.com', 'x.com'])         # hosts has no wildcards: keep subs
         self.assertIn('||x.com^', r['dns'])
         self.assertNotIn('||a.x.com^', r['dns'])                   # ||x.com^ covers it
         self.assertIn('@@||ok.x.com^', r['dns'])                   # exception still needed
+        self.assertNotIn('||adw^', r['dns'])                        # single label = a TLD in DNS
 
     def test_preprocessor_blocks_kept_whole(self):
         rules, blocks, _ = parse_list('a.com##.x\n!#if env_firefox\n! c\nb.com##.y\n!#endif\n', 'f', '', True)

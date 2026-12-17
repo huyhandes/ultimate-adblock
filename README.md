@@ -7,7 +7,7 @@ formats: browsers, DNS servers, hosts files, proxies, routers, firewalls, and iO
 
 ## Use it
 
-Every file is a release asset, rebuilt every 6 hours. Subscribe to the URL that always points
+Every file is a release asset, rebuilt daily. Subscribe to the URL that always points
 at the newest release:
 
 `https://github.com/huyhandes/ultimate-adblock/releases/latest/download/<file>`
@@ -175,29 +175,30 @@ same-origin `!#include` is followed.
 
 `node tools/verify.mjs --compare` loads the source lists, then `ultimate.txt`, into
 **uBlock Origin's own engine** (`@gorhill/ubo-core`) and replays ~100k requests built from the
-lists. Results with the default `sources.txt`:
+lists. Results with the default `sources.txt` (measured with 50 of its 65 added lists; the other 15
+are on hosts the test machine could not reach, and CI fetches them):
 
-| | 4 lists separately | `ultimate.txt` |
+| | 50 lists separately | `ultimate.txt` |
 |---|---:|---:|
-| Engine load time | 2.2 s | 1.5 s on a 4-core dev box; 2.3 s vs 2.2 s on a GitHub runner (no gain there) |
-| Match time per request | ~3–4 µs | ~3–3.5 µs |
-| Requests with a different verdict | | **0 of 100,961** |
-| Rules uBO's parser rejects | | 1 of 343,661 |
+| Engine load time | 3.2 s | 2.2 s on a 4-core dev box |
+| Match time per request | ~4.2–4.7 µs | ~3.5–3.9 µs |
+| Requests with a different verdict | | **0 of 105,942** |
+| Rules uBO's parser rejects | | 74 of 584,053 (`reason=`, `strict-third-party`: newer uBO options that the npm engine predates) |
 
 `tools/check_formats.py` reads all 18 outputs back in. Each gives exactly the domain set its
-format should (285,021 exact / 265,744 parents + 3 exceptions / 265,741 for formats without
+format should (291,137 exact / 270,991 parents + 8 exceptions / 270,985 for formats without
 exceptions). The real dnsmasq, `unbound-checkconf`, `named-checkzone` and `squid -k parse`
 accept their files. Privoxy served its block page for a listed domain in a one-off test.
 `clash.yaml`, `sing-box.json`, `littlesnitch.lsrules` and the Safari files are checked for
 structure and limits, not yet by the apps themselves.
 
-From 516k input rules: 140k duplicates, 25k redundant, 4.6k cosmetic lines merged, 1.6k already
-in uBO, 107 badfiltered, 53 unusable.
+From 809k input rules: 161k duplicates, 33k redundant, 27k cosmetic lines merged, 1.9k already
+in uBO, 2.1k needing a trusted list, 163 badfiltered, 104 unusable.
 
 ## Build it yourself
 
 ```bash
-python3 ublist.py                                        # Python 3.9+, no dependencies; ~7.5 s, all 18 formats
+python3 ublist.py                                        # Python 3.9+, no dependencies; ~13 s, all 18 formats
 ```
 
 ```bash
@@ -223,7 +224,7 @@ node tools/youtube-check.mjs --ublock <path to a gorhill/uBlock checkout>   # ne
 `--offline` rebuilds from the cache. Downloads use ETag / Last-Modified. If a list is down, its
 last good copy is used. If no list loads, nothing is published.
 
-`.github/workflows/build.yml` rebuilds every 6 hours, on every push that touches the code or
+`.github/workflows/build.yml` rebuilds daily, on every push that touches the code or
 lists, and on demand.
 
 1. **build** (~30 s): unit tests, `ublist.py`, `ultimate.srs` via sing-box, then a fingerprint of
@@ -236,7 +237,7 @@ lists, and on demand.
    and keeps the 10 newest.
 
 Speed: list parsing and output writing run in parallel processes, and per-rule facts are computed
-once. A full build of 516k input rules into 18 formats takes ~7.5 s on 4 cores (it was ~15 s).
+once. A full build of 809k input rules into 18 formats takes ~13 s on 4 cores, downloads excluded.
 
 ## Licence note
 
