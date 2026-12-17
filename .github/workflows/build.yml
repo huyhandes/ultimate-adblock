@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [sources.txt, protect.txt, my-rules.txt, ublist.py, test_ublist.py, tools/**]
+    paths: [sources.txt, protect.txt, my-rules.txt, ublist.py, test_ublist.py, tools/**, .github/workflows/build.yml]
 permissions:
   contents: write
 concurrency: build
@@ -21,6 +21,11 @@ jobs:
           restore-keys: lists-
       - run: python3 -m unittest -q test_ublist
       - run: python3 ublist.py
+      - name: check every output format (round trip + the real dnsmasq, Unbound, BIND, Squid)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dnsmasq-base unbound bind9-utils squid python3-yaml >/dev/null
+          python3 tools/check_formats.py
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -35,13 +40,21 @@ jobs:
           npm install --prefix tools --no-audit --no-fund --no-save playwright@1
           npx --prefix tools playwright install --with-deps chromium
           node tools/youtube-check.mjs --ublock /tmp/ublock
-      - name: publish if any rule changed
+      # dist/ goes to a single-commit `lists` branch so the repo history doesn't grow by ~180 MB a build
+      - name: publish to the lists branch if any rule changed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add dist
-          if git diff --cached --quiet -I '^[!#] (Version|Last modified):' -- dist/ultimate.txt dist/ultimate-dns.txt dist/hosts.txt; then
-            echo 'no rule changes'; exit 0
+          remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git fetch -q --depth 1 origin lists; then
+            mkdir -p /tmp/old && git archive FETCH_HEAD | tar -x -C /tmp/old
+            if diff -r -q -I 'Version: \|Last modified: \|IN SOA \|"description"' -x report.md /tmp/old dist >/dev/null; then
+              echo 'no rule changes'; exit 0
+            fi
           fi
-          git commit -q -m "Update lists $(date -u +%Y-%m-%dT%H:%MZ)"
-          git push
+          cd dist
+          git init -q -b lists
+          git add -A
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -q -m "Lists $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q -f "$remote" lists

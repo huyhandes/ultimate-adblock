@@ -15,12 +15,14 @@ Reads sources.txt, fetches every list (with HTTP caching), normalises every rule
     so nothing is loaded twice
   * merges cosmetic filters that share a selector (`a.com##.ad` + `b.com##.ad`)
 
-Writes dist/ultimate.txt (browser), dist/ultimate-dns.txt (AdGuard Home / Pi-hole),
-dist/hosts.txt (any OS / router) and dist/report.md (what happened to every list).
+Reads any format: ABP / uBO / AdGuard, hosts, plain/wildcard domains, dnsmasq, Unbound, RPZ,
+Surge / Clash / Quantumult X / sing-box rule sets, Little Snitch, Safari JSON, Pi-hole regex,
+URL lists, MikroTik, gzip. Writes every format in FORMATS below, plus dist/report.md.
 
 Python 3.9+ standard library only.
 """
 import argparse
+import gzip
 import hashlib
 import json
 import os
@@ -43,12 +45,31 @@ OPTS_RE = re.compile(r'^[A-Za-z0-9_~=,|.*:\-]+$')
 ANCHOR_RE = re.compile(r'^\|\|([a-z0-9_.-]+)(?=[\^/]|$)')
 IP_RE = re.compile(r'^\d+\.\d+\.\d+\.\d+$')
 
+# --- other input formats, all mapped onto `||host^` / `@@||host^` ---
+SINK_IPS = {'', '0.0.0.0', '127.0.0.1', '::', '::1', '#'}
+DNSMASQ_RE = re.compile(r'^(address|local|server)=/(.+)/([^/]*)$')
+UNBOUND_ZONE_RE = re.compile(r'^local-zone:\s*"?([^"\s]+?)\.?"?\s+(\w+)\s*$', re.I)
+UNBOUND_DATA_RE = re.compile(r'^local-data:\s*"([^"\s]+?)\.?\s+(?:\d+\s+)?(?:IN\s+)?(?:A|AAAA)\s+([^"\s]+)\s*"', re.I)
+UNBOUND_BLOCK = {'always_nxdomain', 'always_refuse', 'always_null', 'always_deny', 'refuse', 'deny',
+                 'static', 'redirect', 'inform_deny', 'nodefault'}
+UNBOUND_ALLOW = {'transparent', 'typetransparent', 'always_transparent'}
+RPZ_RE = re.compile(r'^(\*\.)?([a-z0-9_.-]+?)\.?\s+(?:\d+\s+)?(?:IN\s+)?CNAME\s+(\S+?)\s*(?:;.*)?$', re.I)
+RULESET_RE = re.compile(r'^(DOMAIN|DOMAIN-SUFFIX|HOST|HOST-SUFFIX)\s*,\s*([^,\s]+)\s*(?:,\s*([^,\s]+))?', re.I)
+RULESET_OTHER = re.compile(r'^(DOMAIN-KEYWORD|DOMAIN-REGEX|DOMAIN-WILDCARD|HOST-KEYWORD|HOST-WILDCARD|IP-CIDR6?|IP6-CIDR|'
+                           r'IP-ASN|GEOIP|GEOSITE|PROCESS-NAME|PROCESS-PATH|URL-REGEX|USER-AGENT|DST-PORT|SRC-PORT|'
+                           r'SRC-IP-CIDR|AND|OR|NOT|RULE-SET|MATCH|FINAL)\s*,', re.I)
+PIHOLE_RE = re.compile(r'^(?:\(\\\.\|\^\)|\(\^\|\\\.\)|\^)((?:[a-z0-9_-]+\\\.)+[a-z0-9_-]+)\$$', re.I)
+MIKROTIK_RE = re.compile(r'^add\b.*\bname=("?)([a-z0-9_.-]+)\1.*\b(?:type=nxdomain|address=(?:0\.0\.0\.0|127\.0\.0\.1|::1?)\b)', re.I)
+URL_RE = re.compile(r'^https?://([^/:?#\s]+)(?::\d+)?([/?][^#\s]*)?(?:#\S*)?$', re.I)
+SAFARI_RE = re.compile(r'^\^\[\^:\]\+://\+\(\[\^:/\]\+\\\.\)\?(.+)\[:/\]$')
+CONFIG_NOISE = re.compile(r'^(server:|payload:|\$TTL\b|\$ORIGIN\b|\$INCLUDE\b|@\s|/ip dns static)', re.I)
+
 LOCAL_HOSTS = {'localhost', 'localhost.localdomain', 'local', 'broadcasthost',
                'ip6-localhost', 'ip6-loopback', 'ip6-localnet', 'ip6-mcastprefix',
                'ip6-allnodes', 'ip6-allrouters', 'ip6-allhosts', '0.0.0.0'}
 # A bare "foo.js" in an ABP list is a URL fragment, not a hostname.
 FILE_EXT = {'js', 'php', 'html', 'htm', 'gif', 'png', 'jpg', 'jpeg', 'css', 'swf', 'json',
-            'xml', 'aspx', 'asp', 'cgi', 'txt', 'svg', 'webp', 'mp4', 'ico', 'jsp', 'pl'}
+            'xml', 'aspx', 'asp', 'cgi', 'txt', 'svg', 'webp', 'mp4', 'ico', 'jsp'}  # never a real TLD
 
 ALIASES = {'3p': 'third-party', 'xhr': 'xmlhttprequest', 'css': 'stylesheet',
            'frame': 'subdocument', 'doc': 'document', 'ghide': 'generichide',
@@ -97,13 +118,71 @@ def split_net(rule):
     return exc, pat, None
 
 
+def host_rule(host, allow=False):
+    h = host.strip().strip('\'"').lower().rstrip('.')
+    if h.startswith(('*.', '+.')):
+        h = h[2:]
+    h = h.lstrip('.')
+    if h in LOCAL_HOSTS or not (HOST_RE.match(h) or re.match(r'^[a-z][a-z0-9-]*$', h)):
+        return []
+    return [('@@||%s^' if allow else '||%s^') % h]
+
+
+def normalize_other(line):
+    """Non-ABP formats -> rules, or None when the line is not one of them."""
+    m = DNSMASQ_RE.match(line)
+    if m:
+        kind, doms, target = m.groups()
+        if kind == 'server' and target.strip() != '#':
+            return []                    # forwarding to an upstream, not a block
+        if kind == 'address' and target.strip() not in SINK_IPS:
+            return []                    # redirect to a real address
+        return [r for d in doms.split('/') for r in host_rule(d, kind == 'server')]
+    m = UNBOUND_ZONE_RE.match(line)
+    if m:
+        t = m.group(2).lower()
+        return host_rule(m.group(1), t in UNBOUND_ALLOW) if t in UNBOUND_BLOCK | UNBOUND_ALLOW else []
+    m = UNBOUND_DATA_RE.match(line)
+    if m:
+        return host_rule(m.group(1)) if m.group(2) in SINK_IPS else []
+    m = RULESET_RE.match(line)           # Surge / Clash / Shadowrocket / Quantumult X
+    if m:
+        policy = (m.group(3) or 'reject').lower()
+        if policy.startswith('reject'):
+            return host_rule(m.group(2))
+        return host_rule(m.group(2), True) if policy == 'direct' else []
+    if RULESET_OTHER.match(line) or CONFIG_NOISE.match(line) or line[0] in '{}':
+        return []                        # keyword/IP/GeoIP rules, config headers, Privoxy actions
+    m = MIKROTIK_RE.match(line)
+    if m:
+        return host_rule(m.group(2))
+    m = PIHOLE_RE.match(line)
+    if m:
+        return host_rule(m.group(1).replace('\\.', '.'))
+    if line[:2] in ('*.', '+.') or line[0] == '.':  # wildcard / Clash / Squid / Privoxy domain
+        h = line.lstrip('*+.').lower().rstrip('.')
+        if HOST_RE.match(h) and h.rsplit('.', 1)[1] not in FILE_EXT:  # not `*.gif` or `.adserver.`
+            return host_rule(h)
+    m = URL_RE.match(line)
+    if m:
+        host, path = m.group(1), m.group(2) or ''
+        if path in ('', '/'):
+            return host_rule(host)
+        return [] if re.search(r'[$^*|]', path) else ['||%s%s' % (host.lower(), path)]
+    if '\\.' in line and line[0] not in '/|@' and not COSMETIC_RE.match(line):
+        return []  # a Pi-hole style domain regex with no exact equivalent
+    return None
+
+
 def normalize(line):
     """One raw list line -> list of normalised rules (empty for comments/garbage)."""
-    line = line.strip()
-    if not line or line[0] == '!' or (line[0] == '[' and line[-1] == ']'):
+    line = line.strip().lstrip('\ufeff')
+    if not line or line[0] in '!;' or (line[0] == '[' and line[-1] == ']'):
         return []
     if line[0] == '#' and not COSMETIC_RE.match(line):
-        return []  # hosts-file comment
+        return []  # hosts-file / config comment
+    if line.startswith('- '):  # YAML list item (Clash rule-provider payload)
+        line = line[2:].strip().strip('\'"')
     m = HOSTS_RE.match(line)
     if m:
         out = []
@@ -112,6 +191,9 @@ def normalize(line):
             if h not in LOCAL_HOSTS and HOST_RE.match(h):
                 out.append('||%s^' % h)
         return out
+    other = normalize_other(line)
+    if other is not None:
+        return other
     low = line.lower().rstrip('.')
     if HOST_RE.match(low) and low.rsplit('.', 1)[1] not in FILE_EXT:
         return ['||%s^' % low]  # plain domain list entry
@@ -222,14 +304,51 @@ def reject_reason(rule, protect):
     return None
 
 
+ABP_OPTS = {'script', 'image', 'stylesheet', 'object', 'xmlhttprequest', 'subdocument', 'ping', 'websocket',
+            'webrtc', 'document', 'elemhide', 'generichide', 'genericblock', 'popup', 'font', 'media',
+            'other', 'third-party', 'domain', 'sitekey', 'match-case', 'csp', 'rewrite', 'header'}
+UBO_ONLY_CSS = re.compile(r'^\+js\(|^\^|:(?:style|remove|has-text|upward|matches-[a-z-]+|min-text-length|'
+                          r'watch-attr|others|remove-attr|remove-class|xpath|contains)\(')
+
+
+def abp_rule(rule):
+    """The rule as Adblock Plus / AdBlock understand it (no uBO/AdGuard extensions), or None."""
+    if COSMETIC_RE.match(rule) and not rule.startswith(('|', '@@', '/')):
+        doms, sep, body = COSMETIC_RE.match(rule).groups()
+        if sep not in UBO_SEPS or UBO_ONLY_CSS.search(body) or not (sep in ('##', '#@#') or '-abp-' in body):
+            return None
+        all_d = [d for d in doms.split(',') if d]
+        keep = [d for d in all_d if not (d.endswith('.*') or '/' in d)]
+        if any(d.startswith('~') for d in set(all_d) - set(keep)) or (all_d and not keep):
+            return None  # dropping a negated (or every) domain would change what the rule hits
+        return ','.join(keep) + sep + body
+    exc, pat, opts = split_net(rule)
+    if opts is None:
+        return None if '$' in pat else rule
+    names = {o.lstrip('~').split('=')[0] for o in opts}
+    if names - ABP_OPTS or any(o.startswith('domain=') and '.*' in o for o in opts):
+        return None
+    return rule
+
+
+def abp_ok(rule):
+    return abp_rule(rule) is not None
+
+
 # --- fetching ---------------------------------------------------------------
+
+def decode(data):
+    if data[:2] == b'\x1f\x8b':
+        data = gzip.decompress(data)  # .gz lists
+    return data.decode('utf-8-sig', errors='replace')
+
 
 def fetch(url, cache_dir, offline=False):
     """-> (text, status). Conditional GET with ETag/Last-Modified; falls back to cache."""
     if not re.match(r'^https?://', url):
         path = url if os.path.isabs(url) else os.path.join(ROOT, url)
-        with open(path, encoding='utf-8', errors='replace') as f:
-            return f.read(), 'local'
+        with open(path, 'rb') as f:
+            return decode(f.read()), 'local'
     key = hashlib.sha1(url.encode()).hexdigest()[:16]
     body_p, meta_p = os.path.join(cache_dir, key + '.txt'), os.path.join(cache_dir, key + '.json')
     meta = json.load(open(meta_p)) if os.path.exists(meta_p) else {}
@@ -245,7 +364,7 @@ def fetch(url, cache_dir, offline=False):
         req.add_header('If-Modified-Since', meta['last_modified'])
     try:
         with urllib.request.urlopen(req, timeout=60) as r:
-            text = r.read().decode('utf-8', errors='replace')
+            text = decode(r.read())
             if text.lstrip()[:15].lower().startswith(('<!doctype html', '<html')):
                 raise RuntimeError('got an HTML page, not a filter list')
             os.makedirs(cache_dir, exist_ok=True)
@@ -263,8 +382,54 @@ def fetch(url, cache_dir, offline=False):
         raise
 
 
+JSON_LIST_KEYS = {'denied-remote-domains', 'denied-remote-hosts', 'remote-domains', 'remote-hosts',
+                  'domain', 'domain_suffix', 'domains', 'hosts', 'blocklist', 'payload'}
+
+
+def json_rules(o, allow=False):
+    """Little Snitch .lsrules, sing-box rule-sets, Safari content blockers, plain JSON arrays."""
+    if isinstance(o, str):
+        return ['@@' + r if allow and not r.startswith('@@') and pure_host(r) else r for r in normalize(o)]
+    if isinstance(o, list):
+        return [r for x in o for r in json_rules(x, allow)]
+    if not isinstance(o, dict):
+        return []
+    if isinstance(o.get('trigger'), dict):  # Safari content blocker rule
+        m = SAFARI_RE.match(o['trigger'].get('url-filter', ''))
+        act = (o.get('action') or {}).get('type')
+        if m and act in ('block', 'ignore-previous-rules') and not set(o['trigger']) - {'url-filter'}:
+            return host_rule(m.group(1).replace('\\.', '.'), act != 'block')
+        return []
+    allow = allow or str(o.get('action', '')).lower() == 'allow'
+    out = []
+    for k, v in o.items():
+        if k in JSON_LIST_KEYS or k.startswith('allowed-remote-'):
+            out += json_rules(v, allow or k.startswith('allowed-'))
+        elif k == 'rules':
+            out += json_rules(v, allow)
+    return out
+
+
+def parse_rpz(text):
+    """BIND/PowerDNS/Knot response-policy zone: `d CNAME .` blocks, `rpz-passthru.` allows."""
+    out = []
+    for line in text.splitlines():
+        m = RPZ_RE.match(line.strip())
+        if m and m.group(3).lower() in ('.', '*.', 'rpz-passthru.'):
+            out += host_rule(m.group(2), m.group(3).lower() == 'rpz-passthru.')
+    return out
+
+
 def parse_list(text, url, cache_dir, offline, depth=0):
     """-> (rules, preprocessor_blocks, raw_line_count). Resolves same-origin `!#include`."""
+    head = text.lstrip('\ufeff \t\r\n')
+    if head[:1] in '{[':
+        try:
+            return json_rules(json.loads(head)), [], text.count('\n') + 1
+        except ValueError:
+            pass  # `[Adblock Plus 2.0]` and friends
+    if re.search(r'\bIN\s+SOA\b|\sCNAME\s+(?:\.|rpz-passthru\.)\s*$', head[:20000], re.M):
+        return parse_rpz(text), [], text.count('\n') + 1
     rules, blocks, buf, depth_if, n = [], [], [], 0, 0
     for raw in text.splitlines():
         n += 1
@@ -389,6 +554,11 @@ def compile_lists(loaded, protect):
     # keep only the parents (||x^ covers subdomains in AdGuard Home / Pi-hole)
     agh = {h for h in hosts_out if not any(p in dns_block and p not in dns_allow for p in parents(h)[1:])}
     agh_exc = {a for a in dns_allow if any(p in agh for p in parents(a)[1:])}
+    # formats with "domain + subdomains" semantics but no exceptions: never block an
+    # ancestor of an allowed domain, block its blocked descendants individually instead
+    allow_anc = {p for a in dns_allow for p in parents(a)[1:]}
+    cand = {h for h in hosts_out if h not in allow_anc}
+    suffix = sorted(h for h in cand if not any(p in cand for p in parents(h)[1:]))
 
     # 5. redundant: something under a plain `||host^` block is already blocked
     blocked_hosts = {pure_host(r) for r in rules if not r.startswith('@@') and pure_host(r)
@@ -426,7 +596,8 @@ def compile_lists(loaded, protect):
     rep.counts['merged cosmetic lines saved'] = len(rules) - len(final)
 
     return {
-        'browser': sorted(final), 'blocks': out_blocks,
+        'browser': sorted(final), 'blocks': out_blocks, 'abp': sorted(filter(None, map(abp_rule, final))),
+        'roots': sorted(agh), 'exceptions': sorted(agh_exc), 'suffix': suffix,
         'dns': sorted('||%s^' % h for h in agh) + sorted('@@||%s^' % h for h in agh_exc),
         'hosts': hosts_file, 'report': rep, 'contributed': contributed,
     }
@@ -434,13 +605,83 @@ def compile_lists(loaded, protect):
 
 # --- output -----------------------------------------------------------------
 
-def header(title, sources, n, expires='6 hours'):
-    now = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime())
-    lines = ['! Title: %s' % title, '! Version: %s' % time.strftime('%Y%m%d%H%M', time.gmtime()),
-             '! Last modified: %s' % now, '! Expires: %s' % expires, '! Rules: %d' % n,
-             '! Compiled by ublist from:']
-    lines += ['!   %s' % u for m, u in sources if m != 'subtract']
-    return '\n'.join(lines) + '\n'
+def header(title, sources, n, c='!', expires='12 hours'):
+    lines = ['Title: %s' % title, 'Version: %s' % time.strftime('%Y%m%d%H%M', time.gmtime()),
+             'Last modified: %s' % time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()),
+             'Expires: %s' % expires, 'Entries: %d' % n, 'Compiled by ublist from:']
+    lines += ['  %s' % u for m, u in sources if m != 'subtract']
+    return ''.join('%s %s\n' % (c, l) for l in lines)
+
+
+def rpz(res, hdr):
+    serial = time.strftime('%y%m%d%H%M', time.gmtime())
+    head = '$TTL 300\n@ IN SOA localhost. hostmaster.localhost. %s 3600 600 86400 300\n  IN NS localhost.\n' % serial
+    body = ''.join('%s CNAME .\n*.%s CNAME .\n' % (h, h) for h in res['roots'])
+    return hdr + head + body + ''.join('%s CNAME rpz-passthru.\n*.%s CNAME rpz-passthru.\n' % (h, h)
+                                       for h in res['exceptions'])
+
+
+def safari(res, sources, size=150000):
+    """Safari / iOS content blockers: domain blocks, split to stay under Safari's rule limit."""
+    rx = lambda h: '^[^:]+://+([^:/]+\\.)?%s[:/]' % re.escape(h).replace('\\-', '-')
+    exc = [{'trigger': {'url-filter': rx(h)}, 'action': {'type': 'ignore-previous-rules'}} for h in res['exceptions']]
+    roots, step = res['roots'], size - len(exc)
+    return {'safari-%d.json' % (i // step + 1): json.dumps(
+        [{'trigger': {'url-filter': rx(h)}, 'action': {'type': 'block'}} for h in roots[i:i + step]] + exc,
+        separators=(',', ':')) for i in range(0, max(len(roots), 1), step)}
+
+
+# file -> (who uses it, entry count, writer(res, sources) -> text or {file: text})
+FORMATS = {
+    'ultimate.txt': ('uBlock Origin, AdGuard, Brave', lambda r: len(r['browser']), lambda r, s:
+                     '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List', s, len(r['browser']), '!', '6 hours')
+                     + ''.join(x + '\n' for x in r['browser'] + r['blocks'])),
+    'ultimate-abp.txt': ('Adblock Plus, AdBlock, Ghostery, other ABP-syntax blockers', lambda r: len(r['abp']), lambda r, s:
+                         '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List (ABP)', s, len(r['abp']), '!', '6 hours')
+                         + ''.join(x + '\n' for x in r['abp'])),
+    'ultimate-dns.txt': ('AdGuard Home, AdGuard DNS, Pi-hole v6, Technitium, Blocky', lambda r: len(r['dns']), lambda r, s:
+                         header('Ultimate Adblock List (DNS)', s, len(r['dns'])) + ''.join(x + '\n' for x in r['dns'])),
+    'hosts.txt': ('hosts file on Windows/macOS/Linux/Android, routers, Pi-hole, any OS', lambda r: len(r['hosts']), lambda r, s:
+                  header('Ultimate Adblock List (hosts)', s, len(r['hosts']), '#') + ''.join('0.0.0.0 %s\n' % h for h in r['hosts'])),
+    'domains.txt': ('plain domain list: Pi-hole, pfBlockerNG, OPNsense, NextDNS/Control D import, Blocky',
+                    lambda r: len(r['hosts']), lambda r, s:
+                    header('Ultimate Adblock List (domains)', s, len(r['hosts']), '#') + ''.join(h + '\n' for h in r['hosts'])),
+    'wildcard.txt': ('wildcard domains (`*.d`): Technitium, Blocky, pfBlockerNG, Diversion', lambda r: len(r['suffix']), lambda r, s:
+                     header('Ultimate Adblock List (wildcard)', s, len(r['suffix']), '#') + ''.join('*.%s\n' % h for h in r['suffix'])),
+    'dnsmasq.conf': ('dnsmasq, OpenWrt, Asus Merlin, pfSense/OPNsense dnsmasq', lambda r: len(r['roots']), lambda r, s:
+                     header('Ultimate Adblock List (dnsmasq)', s, len(r['roots']), '#') + ''.join('local=/%s/\n' % h for h in r['roots'])
+                     + ''.join('server=/%s/#\n' % h for h in r['exceptions'])),
+    'unbound.conf': ('Unbound, pfSense/OPNsense Unbound', lambda r: len(r['roots']), lambda r, s:
+                     header('Ultimate Adblock List (Unbound)', s, len(r['roots']), '#') + 'server:\n'
+                     + ''.join('local-zone: "%s." always_nxdomain\n' % h for h in r['roots'])
+                     + ''.join('local-zone: "%s." transparent\n' % h for h in r['exceptions'])),
+    'rpz.zone': ('BIND, PowerDNS Recursor, Knot Resolver, Unbound RPZ (response policy zone)', lambda r: len(r['roots']),
+                 lambda r, s: rpz(r, header('Ultimate Adblock List (RPZ)', s, len(r['roots']), ';'))),
+    'clash.yaml': ('Clash / mihomo rule-provider (behavior: domain)', lambda r: len(r['suffix']), lambda r, s:
+                   header('Ultimate Adblock List (Clash)', s, len(r['suffix']), '#') + 'payload:\n'
+                   + ''.join("  - '+.%s'\n" % h for h in r['suffix'])),
+    'surge.list': ('Surge, Shadowrocket, Loon, Stash, Egern (RULE-SET, policy REJECT)', lambda r: len(r['suffix']), lambda r, s:
+                   header('Ultimate Adblock List (Surge)', s, len(r['suffix']), '#') + ''.join('DOMAIN-SUFFIX,%s\n' % h for h in r['suffix'])),
+    'quantumultx.list': ('Quantumult X filter', lambda r: len(r['suffix']), lambda r, s:
+                         header('Ultimate Adblock List (Quantumult X)', s, len(r['suffix']), '#')
+                         + ''.join('HOST-SUFFIX,%s,REJECT\n' % h for h in r['suffix'])),
+    'sing-box.json': ('sing-box rule-set source (compile with `sing-box rule-set compile`)', lambda r: len(r['suffix']), lambda r, s:
+                      json.dumps({'version': 2, 'rules': [{'domain_suffix': r['suffix']}]}, separators=(',', ':'))),
+    'littlesnitch.lsrules': ('Little Snitch rule group (macOS)', lambda r: len(r['suffix']), lambda r, s:
+                             json.dumps({'name': 'Ultimate Adblock List', 'description': 'Compiled by ublist, %s'
+                                         % time.strftime('%Y-%m-%d', time.gmtime()), 'denied-remote-domains': r['suffix']},
+                                        separators=(',', ':'))),
+    'squid.acl': ('Squid `acl … dstdomain "/path/squid.acl"`', lambda r: len(r['suffix']), lambda r, s:
+                  header('Ultimate Adblock List (Squid)', s, len(r['suffix']), '#') + ''.join('.%s\n' % h for h in r['suffix'])),
+    'privoxy.action': ('Privoxy `actionsfile`', lambda r: len(r['suffix']), lambda r, s:
+                       header('Ultimate Adblock List (Privoxy)', s, len(r['suffix']), '#')
+                       + '{ +block{Ultimate Adblock List} }\n' + ''.join('.%s\n' % h for h in r['suffix'])),
+    'mikrotik.rsc': ('MikroTik RouterOS 7 (`/import mikrotik.rsc`; large, needs a router with RAM to spare)',
+                     lambda r: len(r['suffix']), lambda r, s:
+                     header('Ultimate Adblock List (MikroTik)', s, len(r['suffix']), '#') + '/ip dns static\n'
+                     + ''.join('add name=%s type=NXDOMAIN match-subdomain=yes comment=ublist\n' % h for h in r['suffix'])),
+    'safari-N.json': ('Safari / iOS content blocker JSON (split at 150k rules)', lambda r: len(r['roots']), safari),
+}
 
 
 def write(path, text):
@@ -457,6 +698,8 @@ def main(argv=None):
     ap.add_argument('-o', '--out', default=os.path.join(ROOT, 'dist'))
     ap.add_argument('--cache', default=os.path.join(ROOT, '.cache'))
     ap.add_argument('--offline', action='store_true', help='use cached copies only')
+    ap.add_argument('-f', '--formats', default='all', help='comma-separated output files (default: all): '
+                    + ', '.join(FORMATS))
     a = ap.parse_args(argv)
     t0 = time.time()
     sources = read_sources(a.sources)
@@ -478,22 +721,20 @@ def main(argv=None):
 
     res = compile_lists([(m, n, r, b) for m, n, r, b, _, _ in loaded], Protect(read_lines(a.protect)))
     os.makedirs(a.out, exist_ok=True)
-    browser = res['browser'] + res['blocks']
-    write(os.path.join(a.out, 'ultimate.txt'),
-          '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List', sources, len(res['browser']))
-          + '\n'.join(browser) + '\n')
-    write(os.path.join(a.out, 'ultimate-dns.txt'),
-          header('Ultimate Adblock List (DNS)', sources, len(res['dns']), '12 hours') + '\n'.join(res['dns']) + '\n')
-    write(os.path.join(a.out, 'hosts.txt'),
-          header('Ultimate Adblock List (hosts)', sources, len(res['hosts']), '12 hours').replace('!', '#')
-          + ''.join('0.0.0.0 %s\n' % h for h in res['hosts']))
+    wanted = list(FORMATS) if a.formats == 'all' else a.formats.split(',')
+    unknown = set(wanted) - set(FORMATS)
+    if unknown:
+        sys.exit('error: unknown format(s) %s; choose from %s' % (', '.join(sorted(unknown)), ', '.join(FORMATS)))
+    for name in wanted:
+        out = FORMATS[name][2](res, sources)
+        for fname, text in (out.items() if isinstance(out, dict) else [(name, out)]):
+            write(os.path.join(a.out, fname), text)
 
     rep = res['report']
     md = ['# Build report', '', 'Built %s in %.1fs.' % (time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime()), time.time() - t0), '',
-          '| Output | Rules |', '|---|---:|',
-          '| `ultimate.txt` (uBlock Origin, AdGuard, Brave) | %d (+%d conditional blocks) |' % (len(res['browser']), len(res['blocks'])),
-          '| `ultimate-dns.txt` (AdGuard Home, Pi-hole, Technitium) | %d |' % len(res['dns']),
-          '| `hosts.txt` (hosts file, routers) | %d |' % len(res['hosts']), '',
+          '| Output | Entries | For |', '|---|---:|---|']
+    md += ['| `%s` | %d | %s |' % (n, FORMATS[n][1](res), FORMATS[n][0]) for n in wanted]
+    md += ['', '`ultimate.txt` also carries %d conditional `!#if` blocks.' % len(res['blocks']), '',
           '## Sources', '', '| Mode | Source | Status | Lines | Rules | Only this list |', '|---|---|---|---:|---:|---:|']
     for mode, loc, rules, _, n, status in loaded:
         md.append('| %s | %s | %s | %d | %d | %s |' % (mode, loc, status, n, len(rules),
@@ -504,8 +745,8 @@ def main(argv=None):
         ex = ' '.join('`%s`' % e.replace('|', '\\|')[:80] for e in rep.examples.get(reason, [])[:3])
         md.append('| %s | %d | %s |' % (reason, c, ex))
     write(os.path.join(a.out, 'report.md'), '\n'.join(md) + '\n')
-    print('ultimate.txt: %d rules | ultimate-dns.txt: %d | hosts.txt: %d | %.1fs'
-          % (len(res['browser']), len(res['dns']), len(res['hosts']), time.time() - t0))
+    print('%d formats written to %s | browser %d rules | DNS %d domains | %.1fs'
+          % (len(wanted), a.out, len(res['browser']), len(res['roots']), time.time() - t0))
 
 
 if __name__ == '__main__':

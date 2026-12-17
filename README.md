@@ -1,22 +1,44 @@
 # Ultimate Adblock List
 
-One list instead of ten. `ublist.py` pulls in any lists you name, resolves every conflict
-between them, throws out what your blocker can't use, and writes a single lean list for your
-browser, your DNS server and your hosts file. `dist/report.md` shows what happened to
-every rule, so nothing is hidden.
+One list instead of ten. `ublist.py` reads any adblock list in any format, resolves every
+conflict between them, throws out what your blocker can't use, and writes the result in 18
+formats: browsers, DNS servers, hosts files, proxies, routers, firewalls, and iOS/macOS apps.
+`report.md` shows what happened to every rule, so nothing is hidden.
 
 ## Use it
 
-Subscribe to the raw URL of a file in `dist/` (after you push this repo to GitHub, it's
-`https://raw.githubusercontent.com/<you>/<repo>/main/dist/<file>`).
+CI publishes every file to the `lists` branch. Subscribe to its raw URL:
+`https://raw.githubusercontent.com/<you>/<repo>/lists/<file>`
 
 | Where | File | How |
 |---|---|---|
 | **uBlock Origin** (Firefox, Chromium MV2) | `ultimate.txt` | Dashboard → Filter lists → *Import…* → paste the URL → Apply. Keep the **uBlock filters** group on (it carries the YouTube fixes, see below). Turn off EasyList and EasyPrivacy: they are already inside. |
-| **AdGuard** extension / app | `ultimate.txt` | Settings → Filters → Custom → Add custom filter. |
-| **Brave** | `ultimate.txt` | `brave://settings/shields/filters` → Add custom filter list. |
-| **AdGuard Home / Pi-hole / Technitium** | `ultimate-dns.txt` | Add it as a blocklist. It blocks for every device on your network. |
-| Router, `/etc/hosts`, anything else | `hosts.txt` | Plain `0.0.0.0 domain` lines. |
+| **AdGuard** extension / app, **Brave** | `ultimate.txt` | AdGuard: Filters → Custom → Add. Brave: `brave://settings/shields/filters` → Add custom filter list. |
+| **Adblock Plus, AdBlock**, other ABP-syntax blockers | `ultimate-abp.txt` | Same list without uBO/AdGuard extensions (scriptlets, `:has-text`, `$redirect`…). |
+| **AdGuard Home, AdGuard DNS, Pi-hole v6, Technitium, Blocky** | `ultimate-dns.txt` | Add as a blocklist. It blocks for every device on your network. |
+| **Pi-hole, pfBlockerNG, OPNsense, NextDNS / Control D import** | `domains.txt` | Plain domains, every subdomain listed. |
+| **Technitium, Blocky, Diversion** (wildcard lists) | `wildcard.txt` | `*.domain` lines. |
+| **hosts file** (Windows, macOS, Linux, Android root), any router | `hosts.txt` | `0.0.0.0 domain`. |
+| **dnsmasq** (OpenWrt, Asus Merlin, pfSense/OPNsense) | `dnsmasq.conf` | `conf-file=/path/dnsmasq.conf`. |
+| **Unbound** (pfSense/OPNsense, Linux) | `unbound.conf` | `include: "/path/unbound.conf"`. |
+| **BIND, PowerDNS Recursor, Knot Resolver** | `rpz.zone` | Load as a response policy zone. |
+| **Clash / mihomo** | `clash.yaml` | `rule-providers` with `behavior: domain`, rule `RULE-SET,ultimate,REJECT`. |
+| **Surge, Shadowrocket, Loon, Stash, Egern** | `surge.list` | `RULE-SET,<url>,REJECT`. |
+| **Quantumult X** | `quantumultx.list` | Add as a filter resource. |
+| **sing-box** | `sing-box.json` | Rule-set source (`sing-box rule-set compile` for `.srs`). |
+| **Little Snitch** (macOS) | `littlesnitch.lsrules` | Rule Group Subscriptions → Subscribe. |
+| **Squid** | `squid.acl` | `acl ads dstdomain "/path/squid.acl"` + `http_access deny ads`. |
+| **Privoxy** | `privoxy.action` | `actionsfile /path/privoxy.action`. |
+| **MikroTik RouterOS 7** | `mikrotik.rsc` | `/import mikrotik.rsc` (big: needs a router with RAM to spare). |
+| **Safari / iOS** content blocker apps | `safari-1.json`, `safari-2.json`… | Content-blocker JSON, split at Safari's 150k rule limit. |
+
+Only blockers that run in the browser can use cosmetic rules and scriptlets (`ultimate.txt`,
+`ultimate-abp.txt`). Every other format carries the domain blocks, with each format's own
+semantics handled correctly. `hosts.txt` and `domains.txt` list every subdomain, because those
+formats have no wildcards. The others list only parent domains, because they cover subdomains.
+List exceptions are kept where the format can express them (`ultimate-dns.txt`, dnsmasq,
+Unbound, RPZ, Safari). Where it can't (Clash, Surge, sing-box, Squid…), the blocked parent of an
+allowed domain is replaced by its blocked subdomains, so nothing allowed gets blocked.
 
 For the lowest latency, use both: `ultimate-dns.txt` on your DNS server stops most ad and tracker
 domains before a connection is even made, and `ultimate.txt` in the browser handles everything
@@ -60,8 +82,30 @@ or AdGuard's MV3 extension. Firefox with uBO is the strongest option.
 
 ## Add any list
 
-Edit `sources.txt`. One URL or local file per line, in any format: ABP / uBO / AdGuard filters,
-hosts files, plain domain lists.
+Edit `sources.txt`. One URL or local file per line. The format is detected automatically, line
+by line, so mixed files work too:
+
+| Input format | Example |
+|---|---|
+| ABP / uBlock Origin / AdGuard filters | `\|\|ads.com^$third-party`, `site.com##.ad`, `site.com##+js(...)` |
+| hosts files (any sink IP) | `0.0.0.0 ads.com`, `127.0.0.1 a.com b.com`, `:: ads.com` |
+| plain / wildcard domain lists | `ads.com`, `*.ads.com`, `+.ads.com`, `.ads.com` (Squid/Privoxy) |
+| AdGuard Home / DNS adblock syntax | `\|\|ads.com^`, `@@\|\|ok.com^`, `\|\|ads.com^$important` |
+| dnsmasq | `address=/ads.com/0.0.0.0`, `address=/a.com/b.com/`, `local=/ads.com/`, `server=/ok.com/#` |
+| Unbound | `local-zone: "ads.com." always_nxdomain`, `local-data: "ads.com A 0.0.0.0"` |
+| RPZ zone (BIND, PowerDNS, Knot) | `ads.com CNAME .`, `ok.com CNAME rpz-passthru.` |
+| Surge / Shadowrocket / Clash classic | `DOMAIN-SUFFIX,ads.com`, `DOMAIN,ads.com,REJECT`, `DOMAIN-SUFFIX,ok.com,DIRECT` |
+| Quantumult X | `HOST-SUFFIX,ads.com,reject` |
+| Clash / mihomo YAML rule-provider | `payload:` + `- '+.ads.com'` |
+| sing-box rule-set source, Little Snitch `.lsrules`, Safari content-blocker, JSON arrays | detected by structure |
+| Pi-hole regex (domain-equivalent ones) | `(\.\|^)ads\.com$`, `^ads\.com$` |
+| URL lists | `https://ads.com/` (whole host), `https://site.com/ad.js` (just that URL) |
+| MikroTik export | `add name=ads.com type=NXDOMAIN` |
+| gzip-compressed lists (`.gz`), UTF-8 with or without BOM, CRLF line endings | |
+
+Lines that can't be expressed exactly are skipped, never guessed. That includes keyword, IP and
+GeoIP rules, upstream forwarding (`server=/x/8.8.8.8`), redirects to a real IP, `PROXY` policies,
+and Pi-hole regexes broader than a domain. The report shows lines read vs. rules kept per source.
 
 ```
 https://example.org/some-list.txt        # add a list
@@ -113,13 +157,28 @@ lists. Results with the default `sources.txt`:
 | Requests with a different verdict | | **0 of 100,961** |
 | Rules uBO's parser rejects | | 1 of 343,661 |
 
+`tools/check_formats.py` reads all 18 outputs back in. Each gives exactly the domain set its
+format should (285,021 exact / 265,744 parents + 3 exceptions / 265,741 for formats without
+exceptions). The real dnsmasq, `unbound-checkconf`, `named-checkzone` and `squid -k parse`
+accept their files. Privoxy served its block page for a listed domain in a one-off test.
+`clash.yaml`, `sing-box.json`, `littlesnitch.lsrules` and the Safari files are checked for
+structure and limits, not yet by the apps themselves.
+
 From 516k input rules: 140k duplicates, 25k redundant, 4.6k cosmetic lines merged, 1.6k already
 in uBO, 107 badfiltered, 53 unusable.
 
 ## Build it yourself
 
 ```bash
-python3 ublist.py            # Python 3.9+, no dependencies; ~10 s
+python3 ublist.py                                        # Python 3.9+, no dependencies; ~15 s, all 18 formats
+```
+
+```bash
+python3 ublist.py --formats ultimate.txt,dnsmasq.conf    # only the ones you need
+```
+
+```bash
+python3 tools/check_formats.py    # every output read back in + dnsmasq/Unbound/BIND/Squid if installed
 ```
 
 ```bash
@@ -137,9 +196,11 @@ node tools/youtube-check.mjs --ublock <path to a gorhill/uBlock checkout>   # ne
 `--offline` rebuilds from the cache. Downloads use ETag / Last-Modified. If a list is down, its
 last good copy is used. If no list loads, nothing is published.
 
-`.github/workflows/build.yml` rebuilds every 6 hours. It runs the tests, the uBO check and the YouTube check, and
-commits `dist/` only when rules actually change. Enable Actions with write permission on your
-repo.
+`.github/workflows/build.yml` rebuilds every 6 hours. It runs the unit tests, the format check
+(round trip plus the real dnsmasq, Unbound, BIND and Squid), the uBO engine check and the YouTube
+check. If any fail, nothing is published. Otherwise it force-pushes `dist/` as a single commit to
+the `lists` branch, only when rules actually changed, so the repo history stays small. Enable
+Actions with write permission on your repo.
 
 ## Licence note
 

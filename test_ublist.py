@@ -1,6 +1,12 @@
 import unittest
 
-from ublist import Protect, compile_lists, normalize, parse_list, pure_host, reject_reason
+import gzip
+import json
+import os
+import tempfile
+
+from ublist import (FORMATS, Protect, abp_ok, compile_lists, fetch, normalize, parse_list, pure_host,
+                    read_sources, reject_reason)
 
 P = Protect(['google.com', '*.googlevideo.com'])
 
@@ -119,6 +125,89 @@ class Resolve(unittest.TestCase):
         self.assertEqual(blocks, ['!#if a\n!#if b\nx\n!#endif\n!#endif'])
         _, blocks, _ = parse_list('!#if a\nx', 'f', '', True)
         self.assertTrue(blocks[0].endswith('!#endif'))
+
+
+class InputFormats(unittest.TestCase):
+    CASES = {
+        'address=/ads.com/0.0.0.0': ['||ads.com^'], 'address=/a.com/b.com/': ['||a.com^', '||b.com^'],
+        'address=/x.com/1.2.3.4': [], 'local=/t.com/': ['||t.com^'], 'server=/ok.com/#': ['@@||ok.com^'],
+        'server=/x.com/8.8.8.8': [], 'local-zone: "ads.com." always_nxdomain': ['||ads.com^'],
+        'local-zone: "ok.com" transparent': ['@@||ok.com^'], 'local-data: "ads.com. IN A 0.0.0.0"': ['||ads.com^'],
+        'local-data: "x.com A 1.2.3.4"': [], 'DOMAIN-SUFFIX,ads.com': ['||ads.com^'],
+        'DOMAIN,ads.com,REJECT': ['||ads.com^'], 'DOMAIN-SUFFIX,ok.com,DIRECT': ['@@||ok.com^'],
+        'DOMAIN-SUFFIX,x.com,Proxy': [], 'HOST-SUFFIX,ads.com,reject': ['||ads.com^'], 'DOMAIN-KEYWORD,ad': [],
+        "  - '+.ads.com'": ['||ads.com^'], 'payload:': [], '+.ads.com': ['||ads.com^'], '*.ads.com': ['||ads.com^'],
+        '.ads.com': ['||ads.com^'], '*.gif': ['*.gif'], '.adserver.': ['.adserver.'],
+        '(\\.|^)ads\\.com$': ['||ads.com^'], '^ad[0-9]\\.': [], 'https://ads.com/': ['||ads.com^'],
+        'https://ads.com/x/y.js?a=1': ['||ads.com/x/y.js?a=1'], 'server:': [], '{ +block{x} }': [],
+        'add name=ads.com type=NXDOMAIN match-subdomain=yes': ['||ads.com^'], 'shop.pl': ['||shop.pl^'],
+        '\ufeff||bom.com^': ['||bom.com^'],
+    }
+
+    def test_lines(self):
+        for line, want in self.CASES.items():
+            self.assertEqual(normalize(line), want, line)
+
+    def test_files(self):
+        rpz = '$TTL 300\n@ IN SOA localhost. root.localhost. (1 2 3 4 5)\n IN NS localhost.\nads.com CNAME .\n' \
+              'ok.ads.com CNAME rpz-passthru.\n'
+        self.assertEqual(parse_list(rpz, 'f', '', True)[0], ['||ads.com^', '@@||ok.ads.com^'])
+        ls = '{"denied-remote-domains":["ads.com"],"allowed-remote-domains":["ok.com"]}'
+        self.assertEqual(parse_list(ls, 'f', '', True)[0], ['||ads.com^', '@@||ok.com^'])
+        self.assertEqual(parse_list('{"version":2,"rules":[{"domain_suffix":["a.com"]}]}', 'f', '', True)[0], ['||a.com^'])
+        self.assertEqual(parse_list('["a.com","b.com"]', 'f', '', True)[0], ['||a.com^', '||b.com^'])
+        self.assertEqual(parse_list('[Adblock Plus 2.0]\n||a.com^', 'f', '', True)[0], ['||a.com^'])
+
+    def test_gzip(self):
+        with tempfile.NamedTemporaryFile(suffix='.gz', delete=False) as f:
+            f.write(gzip.compress(b'0.0.0.0 gz.com\n'))
+        try:
+            self.assertEqual(parse_list(fetch(f.name, '')[0], f.name, '', True)[0], ['||gz.com^'])
+        finally:
+            os.unlink(f.name)
+
+
+class OutputFormats(unittest.TestCase):
+    def test_every_output_reads_back_to_the_same_domains(self):
+        r = build(['||x.com^', '||a.x.com^', '@@||ok.x.com^', '||y.org^', '||b.y.org^', 'site.com##.ad'])
+        self.assertEqual(r['roots'], ['x.com', 'y.org'])
+        self.assertEqual(r['exceptions'], ['ok.x.com'])
+        self.assertEqual(r['suffix'], ['a.x.com', 'y.org'])     # no exceptions: never block ok.x.com's parent
+        expect = {'exact': ({'a.x.com', 'b.y.org', 'x.com', 'y.org'}, set()),
+                  'roots': ({'x.com', 'y.org'}, {'ok.x.com'}), 'suffix': ({'a.x.com', 'y.org'}, set())}
+        kind = {'hosts.txt': 'exact', 'domains.txt': 'exact', 'ultimate-dns.txt': 'roots', 'dnsmasq.conf': 'roots',
+                'unbound.conf': 'roots', 'rpz.zone': 'roots', 'safari-N.json': 'roots'}
+        for name, (_, count, writer) in FORMATS.items():
+            if name.startswith('ultimate') and name != 'ultimate-dns.txt':
+                continue
+            out = writer(r, [('add', 'test')])
+            got = (set(), set())
+            for text in (out.values() if isinstance(out, dict) else [out]):
+                for rule in parse_list(text, name, '', True)[0]:
+                    if pure_host(rule):
+                        got[rule.startswith('@@')].add(pure_host(rule))
+            self.assertEqual(got, expect[kind.get(name, 'suffix')], name)
+            self.assertGreater(count(r), 0, name)
+
+    def test_browser_outputs(self):
+        r = build(['||x.com^', 'site.com##+js(set, a, b)', 'site.com##.ad', '||y.com^$redirect=noop.js', 'a.*##.ad'])
+        text = FORMATS['ultimate.txt'][2](r, [('add', 'test')])
+        self.assertIn('site.com##+js(set, a, b)', text)
+        abp = FORMATS['ultimate-abp.txt'][2](r, [('add', 'test')])
+        self.assertIn('\nsite.com##.ad', abp)              # merged with a.* in ultimate.txt, split back here
+        for gone in ('+js(', 'redirect=', 'a.*##'):
+            self.assertNotIn(gone, abp)
+        self.assertTrue(abp_ok('||x.com^$third-party,domain=a.com'))
+        self.assertFalse(abp_ok('x.com##div:has-text(Ad)'))
+
+    def test_sources_modes(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
+            f.write('# c\nhttps://a/list.txt\noverride mine.txt\nsubtract https://b/x.txt  # note\n')
+        try:
+            self.assertEqual(read_sources(f.name), [('add', 'https://a/list.txt'), ('override', 'mine.txt'),
+                                                    ('subtract', 'https://b/x.txt')])
+        finally:
+            os.unlink(f.name)
 
 
 if __name__ == '__main__':
