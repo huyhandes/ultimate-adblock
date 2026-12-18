@@ -653,6 +653,15 @@ def safari(res, sources, size=150000):
         separators=(',', ':')) for i in range(0, max(len(roots), 1), step)}
 
 
+
+def ultimate_parts(res, sources, size=100000):
+    """ultimate.txt split into parts for blockers that cap a list's size (Yab rejects the whole 26 MB file)."""
+    rules, n = res['browser'], -(-max(len(res['browser']), 1) // size)
+    return {'ultimate-%d.txt' % (k + 1): '[Adblock Plus 2.0]\n'
+            + header('Ultimate Adblock List (part %d of %d)' % (k + 1, n), sources, len(rules[k * size:(k + 1) * size]), '!', '6 hours')
+            + ''.join(x + '\n' for x in rules[k * size:(k + 1) * size] + (res['blocks'] if k == n - 1 else []))
+            for k in range(n)}
+
 # file -> (who uses it, entry count, writer(res, sources) -> text or {file: text})
 FORMATS = {
     'ultimate.txt': ('uBlock Origin, AdGuard, Brave', lambda r: len(r['browser']), lambda r, s:
@@ -702,6 +711,8 @@ FORMATS = {
                      lambda r: len(r['suffix']), lambda r, s:
                      header('Ultimate Adblock List (MikroTik)', s, len(r['suffix']), '#') + '/ip dns static\n'
                      + ''.join('add name=%s type=NXDOMAIN match-subdomain=yes comment=ublist\n' % h for h in r['suffix'])),
+    'ultimate-N.txt': ('Yab and other blockers that cap a list\'s size (ultimate.txt split at 100k rules)',
+                       lambda r: len(r['browser']), ultimate_parts),
     'safari-N.json': ('Safari / iOS content blocker JSON (split at 150k rules)', lambda r: len(r['roots']), safari),
 }
 

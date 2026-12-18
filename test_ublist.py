@@ -191,6 +191,15 @@ class OutputFormats(unittest.TestCase):
             self.assertEqual(got, expect[kind.get(name, 'suffix')], name)
             self.assertGreater(count(r), 0, name)
 
+    def test_ultimate_parts_join_back_to_ultimate_txt(self):
+        from ublist import ultimate_parts
+        r = build(['||x.com^', '||y.org^', 'site.com##.ad', 'a.com##+js(set, a, b)'])
+        body = lambda t: [l for l in t.splitlines() if not l.startswith(('!', '['))]
+        parts = ultimate_parts(r, [('add', 'test')], size=2)
+        self.assertEqual(sorted(parts), ['ultimate-1.txt', 'ultimate-2.txt'])
+        self.assertEqual(sum((body(parts[k]) for k in sorted(parts)), []),
+                         body(FORMATS['ultimate.txt'][2](r, [('add', 'test')])))
+
     def test_browser_outputs(self):
         r = build(['||x.com^', 'site.com##+js(set, a, b)', 'site.com##.ad', '||y.com^$redirect=noop.js', 'a.*##.ad'])
         text = FORMATS['ultimate.txt'][2](r, [('add', 'test')])
