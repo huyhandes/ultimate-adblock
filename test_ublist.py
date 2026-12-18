@@ -212,5 +212,21 @@ class OutputFormats(unittest.TestCase):
             os.unlink(f.name)
 
 
+class AnalyzeVerdict(unittest.TestCase):
+    def test_verdicts(self):
+        import sys
+        from collections import Counter
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tools'))
+        from analyze_source import verdict
+        c = dict(mode='add', status='fetched', rules=1000, dup_of=None, rejected=Counter(), protected=[],
+                 unblocked=[], only=500)
+        self.assertEqual(verdict(c)[0], 'ADD')
+        self.assertEqual(verdict(dict(c, only=5))[0], 'SKIP')
+        self.assertEqual(verdict(dict(c, dup_of=('add', 'x')))[0], 'SKIP')
+        self.assertEqual(verdict(dict(c, unblocked=['a.com']))[0], 'REVIEW')
+        self.assertEqual(verdict(dict(c, rejected=Counter(x=300)))[0], 'REVIEW')
+        self.assertEqual(verdict(dict(c, status='FAILED: 404', rules=0))[0], 'REJECT')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -12,30 +12,31 @@ at the newest release:
 
 `https://github.com/huyhandes/ultimate-adblock/releases/latest/download/<file>`
 
-for example `…/releases/latest/download/ultimate.txt`. Each release also has `SHA256SUMS` and
+for example [`…/releases/latest/download/ultimate.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.txt). Every link in the table below is
+such a link: subscribe once and your blocker picks up each daily build by itself. Each release also has `SHA256SUMS` and
 `report.md`, which is also the release notes.
 
 | Where | File | How |
 |---|---|---|
-| **uBlock Origin** (Firefox, Chromium MV2) | `ultimate.txt` | Dashboard → Filter lists → *Import…* → paste the URL → Apply. Keep the **uBlock filters** group on (it carries the YouTube fixes, see below). Turn off EasyList and EasyPrivacy: they are already inside. |
-| **AdGuard** extension / app, **Brave** | `ultimate.txt` | AdGuard: Filters → Custom → Add. Brave: `brave://settings/shields/filters` → Add custom filter list. |
-| **Adblock Plus, AdBlock**, other ABP-syntax blockers | `ultimate-abp.txt` | Same list without uBO/AdGuard extensions (scriptlets, `:has-text`, `$redirect`…). |
-| **AdGuard Home, AdGuard DNS, Pi-hole v6, Technitium, Blocky** | `ultimate-dns.txt` | Add as a blocklist. It blocks for every device on your network. |
-| **Pi-hole, pfBlockerNG, OPNsense, NextDNS / Control D import** | `domains.txt` | Plain domains, every subdomain listed. |
-| **Technitium, Blocky, Diversion** (wildcard lists) | `wildcard.txt` | `*.domain` lines. |
-| **hosts file** (Windows, macOS, Linux, Android root), any router | `hosts.txt` | `0.0.0.0 domain`. |
-| **dnsmasq** (OpenWrt, Asus Merlin, pfSense/OPNsense) | `dnsmasq.conf` | `conf-file=/path/dnsmasq.conf`. |
-| **Unbound** (pfSense/OPNsense, Linux) | `unbound.conf` | `include: "/path/unbound.conf"`. |
-| **BIND, PowerDNS Recursor, Knot Resolver** | `rpz.zone` | Load as a response policy zone. |
-| **Clash / mihomo** | `clash.yaml` | `rule-providers` with `behavior: domain`, rule `RULE-SET,ultimate,REJECT`. |
-| **Surge, Shadowrocket, Loon, Stash, Egern** | `surge.list` | `RULE-SET,<url>,REJECT`. |
-| **Quantumult X** | `quantumultx.list` | Add as a filter resource. |
-| **sing-box** | `ultimate.srs` (binary), `sing-box.json` (source) | Remote rule-set, see below. |
-| **Little Snitch** (macOS) | `littlesnitch.lsrules` | Rule Group Subscriptions → Subscribe. |
-| **Squid** | `squid.acl` | `acl ads dstdomain "/path/squid.acl"` + `http_access deny ads`. |
-| **Privoxy** | `privoxy.action` | `actionsfile /path/privoxy.action`. |
-| **MikroTik RouterOS 7** | `mikrotik.rsc` | `/import mikrotik.rsc` (big: needs a router with RAM to spare). |
-| **Safari / iOS** content blocker apps | `safari-1.json`, `safari-2.json`… | Content-blocker JSON, split at Safari's 150k rule limit. |
+| **uBlock Origin** (Firefox, Chromium MV2) | [`ultimate.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.txt) | Dashboard → Filter lists → *Import…* → paste the URL → Apply. Keep the **uBlock filters** group on (it carries the YouTube fixes, see below). Turn off EasyList and EasyPrivacy: they are already inside. |
+| **AdGuard** extension / app, **Brave** | [`ultimate.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.txt) | AdGuard: Filters → Custom → Add. Brave: `brave://settings/shields/filters` → Add custom filter list. |
+| **Adblock Plus, AdBlock**, other ABP-syntax blockers | [`ultimate-abp.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-abp.txt) | Same list without uBO/AdGuard extensions (scriptlets, `:has-text`, `$redirect`…). |
+| **AdGuard Home, AdGuard DNS, Pi-hole v6, Technitium, Blocky** | [`ultimate-dns.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-dns.txt) | Add as a blocklist. It blocks for every device on your network. |
+| **Pi-hole, pfBlockerNG, OPNsense, NextDNS / Control D import** | [`domains.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/domains.txt) | Plain domains, every subdomain listed. |
+| **Technitium, Blocky, Diversion** (wildcard lists) | [`wildcard.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/wildcard.txt) | `*.domain` lines. |
+| **hosts file** (Windows, macOS, Linux, Android root), any router | [`hosts.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/hosts.txt) | `0.0.0.0 domain`. |
+| **dnsmasq** (OpenWrt, Asus Merlin, pfSense/OPNsense) | [`dnsmasq.conf`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/dnsmasq.conf) | `conf-file=/path/dnsmasq.conf`. |
+| **Unbound** (pfSense/OPNsense, Linux) | [`unbound.conf`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/unbound.conf) | `include: "/path/unbound.conf"`. |
+| **BIND, PowerDNS Recursor, Knot Resolver** | [`rpz.zone`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/rpz.zone) | Load as a response policy zone. |
+| **Clash / mihomo** | [`clash.yaml`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/clash.yaml) | `rule-providers` with `behavior: domain`, rule `RULE-SET,ultimate,REJECT`. |
+| **Surge, Shadowrocket, Loon, Stash, Egern** | [`surge.list`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/surge.list) | `RULE-SET,<url>,REJECT`. |
+| **Quantumult X** | [`quantumultx.list`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/quantumultx.list) | Add as a filter resource. |
+| **sing-box** | [`ultimate.srs`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.srs) (binary), [`sing-box.json`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/sing-box.json) (source) | Remote rule-set, see below. |
+| **Little Snitch** (macOS) | [`littlesnitch.lsrules`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/littlesnitch.lsrules) | Rule Group Subscriptions → Subscribe. |
+| **Squid** | [`squid.acl`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/squid.acl) | `acl ads dstdomain "/path/squid.acl"` + `http_access deny ads`. |
+| **Privoxy** | [`privoxy.action`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/privoxy.action) | `actionsfile /path/privoxy.action`. |
+| **MikroTik RouterOS 7** | [`mikrotik.rsc`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/mikrotik.rsc) | `/import mikrotik.rsc` (big: needs a router with RAM to spare). |
+| **Safari / iOS** content blocker apps | [`safari-1.json`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/safari-1.json), [`safari-2.json`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/safari-2.json)… | Content-blocker JSON, split at Safari's 150k rule limit. |
 
 Only blockers that run in the browser can use cosmetic rules and scriptlets (`ultimate.txt`,
 `ultimate-abp.txt`). Every other format carries the domain blocks, with each format's own
@@ -194,6 +195,19 @@ structure and limits, not yet by the apps themselves.
 
 From 809k input rules: 161k duplicates, 33k redundant, 27k cosmetic lines merged, 1.9k already
 in uBO, 2.1k needing a trusted list, 163 badfiltered, 104 unusable.
+
+## Adding a source
+
+Analyze a list before it goes into `sources.txt`:
+
+```bash
+python3 tools/analyze_source.py https://example.com/list.txt
+```
+
+It trial-builds the current sources with and without the candidate and gives a verdict (ADD, SKIP,
+REVIEW or REJECT) with the reasons: rules only it adds, rules ublist would reject, protected
+domains it tries to block, and domains it would unblock. In Claude Code, the `add-source` skill
+(`.claude/skills/add-source/`) runs the analysis, adds what you approve, runs every check and ships it.
 
 ## Build it yourself
 
