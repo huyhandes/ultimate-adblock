@@ -668,7 +668,7 @@ FORMATS = {
     'domains.txt': ('plain domain list: Pi-hole, pfBlockerNG, OPNsense, NextDNS/Control D import, Blocky',
                     lambda r: len(r['hosts']), lambda r, s:
                     header('Ultimate Adblock List (domains)', s, len(r['hosts']), '#') + ''.join(h + '\n' for h in r['hosts'])),
-    'wildcard.txt': ('wildcard domains (`*.d`): Technitium, Blocky, pfBlockerNG, Diversion', lambda r: len(r['suffix']), lambda r, s:
+    'wildcard.txt': ('wildcard domains (`*.d`): Technitium, Blocky, Diversion', lambda r: len(r['suffix']), lambda r, s:
                      header('Ultimate Adblock List (wildcard)', s, len(r['suffix']), '#') + ''.join('*.%s\n' % h for h in r['suffix'])),
     'dnsmasq.conf': ('dnsmasq, OpenWrt, Asus Merlin, pfSense/OPNsense dnsmasq', lambda r: len(r['roots']), lambda r, s:
                      header('Ultimate Adblock List (dnsmasq)', s, len(r['roots']), '#') + ''.join('local=/%s/\n' % h for h in r['roots'])

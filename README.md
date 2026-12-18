@@ -22,7 +22,7 @@ such a link: subscribe once and your blocker picks up each daily build by itself
 | **AdGuard** extension / app, **Brave** | [`ultimate.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate.txt) | AdGuard: Filters → Custom → Add. Brave: `brave://settings/shields/filters` → Add custom filter list. |
 | **Adblock Plus, AdBlock**, other ABP-syntax blockers | [`ultimate-abp.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-abp.txt) | Same list without uBO/AdGuard extensions (scriptlets, `:has-text`, `$redirect`…). |
 | **AdGuard Home, AdGuard DNS, Pi-hole v6, Technitium, Blocky** | [`ultimate-dns.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-dns.txt) | Add as a blocklist. It blocks for every device on your network. |
-| **Pi-hole, pfBlockerNG, OPNsense, NextDNS / Control D import** | [`domains.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/domains.txt) | Plain domains, every subdomain listed. |
+| **pfSense** (pfBlockerNG), **Pi-hole, OPNsense, NextDNS / Control D import** | [`domains.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/domains.txt) | Plain domains, every subdomain listed. |
 | **Technitium, Blocky, Diversion** (wildcard lists) | [`wildcard.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/wildcard.txt) | `*.domain` lines. |
 | **hosts file** (Windows, macOS, Linux, Android root), any router | [`hosts.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/hosts.txt) | `0.0.0.0 domain`. |
 | **dnsmasq** (OpenWrt, Asus Merlin, pfSense/OPNsense) | [`dnsmasq.conf`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/dnsmasq.conf) | `conf-file=/path/dnsmasq.conf`. |
@@ -71,6 +71,30 @@ domain and its subdomains, and passed clean domains on to the upstream. Config (
   }
 }
 ```
+
+### pfSense (pfBlockerNG)
+
+Use [`domains.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/domains.txt). pfBlockerNG reads it as plain domains. It does not read
+`wildcard.txt` (`*.` lines fail its domain check) or `ultimate-dns.txt` (it only accepts `||x^`
+from lists whose header says Adblock Plus or AdGuard).
+
+1. **System → Package Manager → Available Packages**: install **pfBlockerNG**.
+2. **Firewall → pfBlockerNG → DNSBL**: enable DNSBL. Python mode (*DNSBL Mode: Unbound python
+   mode*) handles a list this size with less memory than the default mode.
+3. **DNSBL → DNSBL Groups → Add**: name `ultimate`, then under *DNSBL Source Definitions* add
+   `https://github.com/huyhandes/ultimate-adblock/releases/latest/download/domains.txt` with *State* `ON`. Set *Action* `Unbound`, *Update frequency* `Once a day`
+   (the list is rebuilt daily), and save.
+4. **Firewall → pfBlockerNG → Update**: choose *Reload* and *DNSBL*, then *Run*. The log should
+   show about 290k domains.
+
+Clients must use pfSense as their DNS server (the default when pfSense hands out DHCP). Leave
+*Wildcard Blocking (TLD)* off: `domains.txt` already lists every subdomain, and wildcard mode would
+also block the few subdomains the list explicitly allows. Turn off other ad lists in DNSBL that are
+already inside (EasyList, EasyPrivacy, Peter Lowe, Dan Pollock, URLhaus, HaGeZi).
+
+Without pfBlockerNG, pfSense's DNS Resolver (Unbound) can load [`unbound.conf`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/unbound.conf)
+through *Custom options* (`server:` then `include: /path/unbound.conf`), but you then have to
+download the file to pfSense and refresh it yourself, for example with a daily cron job.
 
 ## YouTube ads
 
