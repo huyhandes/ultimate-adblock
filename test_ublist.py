@@ -223,12 +223,32 @@ class OutputFormats(unittest.TestCase):
         self.assertTrue(abp_ok('||x.com^$third-party,domain=a.com'))
         self.assertFalse(abp_ok('x.com##div:has-text(Ad)'))
 
+    def test_lite_drops_dns_covered_hosts_and_regional_only_rules(self):
+        loaded = [('add', 'base', ['||x.com^', '||x.com/ad.js', '||y.com^$third-party', 'a.com##.ad', '@@||ok.x.com^'], []),
+                  ('regional', 'ru', ['ru.com##.ad', '||ru-ads.com/*.js', 'a.com##.ad'], []),
+                  ('override', 'mine', ['||zz.org/p'], [])]
+        r = compile_lists(loaded, P)
+        self.assertIn('||x.com^', r['lite'])      # parent of allowed ok.x.com: sing-box/Clash can't block it
+        r2 = compile_lists([('add', 'base', ['||w.com^', '||ads.v.com^'], [])], P)
+        self.assertEqual([x for x in r2['lite'] if x.startswith('||')], [])  # every DNS output blocks these
+        self.assertIn('||x.com^', r['browser'])
+        for kept in ('||y.com^$third-party', 'a.com##.ad', '@@||ok.x.com^', '||zz.org/p'):
+            self.assertIn(kept, r['lite'])                      # DNS can't do these; a.com is also in base
+        from ublist import ultimate_parts
+        parts = ultimate_parts(r, [('add', 'base'), ('regional', 'ru')], size=2, lite=True)
+        body = [l for t in parts.values() for l in t.splitlines() if not l.startswith(('!', '['))]
+        self.assertEqual(sorted(body), sorted(r['lite']))
+        self.assertNotIn('  ru\n', ''.join(parts.values()))  # header lists only the sources lite uses
+        for gone in ('ru.com##.ad', '||ru-ads.com/*.js'):
+            self.assertNotIn(gone, r['lite'])
+            self.assertTrue(any(gone in b for b in r['browser']))
+
     def test_sources_modes(self):
         with tempfile.NamedTemporaryFile('w', suffix='.txt', delete=False) as f:
-            f.write('# c\nhttps://a/list.txt\noverride mine.txt\nsubtract https://b/x.txt  # note\n')
+            f.write('# c\nhttps://a/list.txt\noverride mine.txt\nsubtract https://b/x.txt  # note\nregional https://c/r.txt\n')
         try:
             self.assertEqual(read_sources(f.name), [('add', 'https://a/list.txt'), ('override', 'mine.txt'),
-                                                    ('subtract', 'https://b/x.txt')])
+                                                    ('subtract', 'https://b/x.txt'), ('regional', 'https://c/r.txt')])
         finally:
             os.unlink(f.name)
 

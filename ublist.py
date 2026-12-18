@@ -488,11 +488,11 @@ def read_lines(path):
 
 
 def read_sources(path):
-    """sources.txt lines: `URL-or-path`, `subtract URL`, `override path`."""
+    """sources.txt lines: `URL-or-path`, `subtract URL`, `override path`, `regional URL`."""
     out = []
     for line in read_lines(path):
         parts = line.split()
-        mode, loc = (parts[0], parts[1]) if parts[0] in ('subtract', 'override', 'add') and len(parts) > 1 \
+        mode, loc = (parts[0], parts[1]) if parts[0] in ('subtract', 'override', 'add', 'regional') and len(parts) > 1 \
             else ('add', parts[0])
         out.append((mode, loc))
     return out
@@ -612,24 +612,37 @@ def compile_lists(loaded, protect):
     out_blocks = sorted(b for b in blocks if b not in baseline_blocks)
     contributed = Counter(n for r in rules for n in origin[r] if len(origin[r]) == 1)
 
+    # lite: for blockers that choke on the full list, used together with a DNS list.
+    # Drops plain `||host^` blocks every DNS output blocks (ultimate-dns.txt and the no-exception formats
+    # like ultimate.srs, which skip parents of allowed domains), and rules only `regional` lists carry.
+    dns_exact = cand
+    regional = {name for mode, name, _, _ in loaded if mode == 'regional'}
+    lite = {r for r in rules if not (r.startswith('||') and '$' not in r and ph[r] in dns_exact)
+            and not (regional and origin[r] <= regional)}
+    lite_blocks = sorted(b for b in out_blocks if blocks[b] not in regional)
+
     # 7. merge cosmetic filters sharing a selector (only positive domain lists)
-    groups, grank, final = defaultdict(set), {}, []
-    for r in rules:
-        m = COSMETIC_RE.match(r) if not r.startswith(('|', '@@', '/')) else None
-        if m and m.group(1) and '~' not in m.group(1):
-            groups[(m.group(2), m.group(3))].update(m.group(1).split(','))
-            grank[(m.group(2), m.group(3))] = min(grank.get((m.group(2), m.group(3)), rank[r]), rank[r])
-        else:
-            final.append(r)
-    for (sep, body), doms in groups.items():
-        final.append(','.join(sorted(doms)) + sep + body)
-        rank[final[-1]] = grank[(sep, body)]
+    def merge(rs, ranked):
+        groups, grank, out = defaultdict(set), {}, []
+        for r in rs:
+            m = COSMETIC_RE.match(r) if not r.startswith(('|', '@@', '/')) else None
+            if m and m.group(1) and '~' not in m.group(1):
+                groups[(m.group(2), m.group(3))].update(m.group(1).split(','))
+                grank[(m.group(2), m.group(3))] = min(grank.get((m.group(2), m.group(3)), rank[r]), rank[r])
+            else:
+                out.append(r)
+        for (sep, body), doms in groups.items():
+            out.append(','.join(sorted(doms)) + sep + body)
+            if ranked:
+                rank[out[-1]] = grank[(sep, body)]
+        return sorted(out)
+    final = merge(rules, True)
     rep.counts['merged cosmetic lines saved'] = len(rules) - len(final)
 
-    final.sort()
     roots, exceptions = sorted(agh), sorted(agh_exc)
     return {
         'browser': final, 'by_priority': sorted(final, key=lambda r: (rank[r], r)), 'blocks': out_blocks, 'abp': [x for x in map(abp_rule, final) if x],
+        'lite': merge(lite, False), 'lite_blocks': lite_blocks,
         'roots': roots, 'exceptions': exceptions, 'suffix': suffix,
         'dns': ['||%s^' % h for h in roots] + ['@@||%s^' % h for h in exceptions],
         'hosts': hosts_file, 'report': rep, 'contributed': contributed,
@@ -665,14 +678,19 @@ def safari(res, sources, size=150000):
 
 
 
-def ultimate_parts(res, sources, size=100000):
+def ultimate_parts(res, sources, size=100000, lite=False):
     """ultimate.txt split into parts for blockers that cap a list's size (Yab rejects the whole 26 MB file).
     Ordered your rules first, then by list order in sources.txt: Yab also caps the total (~470k rules)
-    and silently drops whatever comes last, so the tail must be the least valuable rules."""
-    rules, n = res['by_priority'], -(-max(len(res['browser']), 1) // size)
-    return {'ultimate-%d.txt' % (k + 1): '[Adblock Plus 2.0]\n'
-            + header('Ultimate Adblock List (part %d of %d)' % (k + 1, n), sources, len(rules[k * size:(k + 1) * size]), '!', '6 hours')
-            + ''.join(x + '\n' for x in rules[k * size:(k + 1) * size] + (res['blocks'] if k == n - 1 else []))
+    and silently drops whatever comes last, so the tail must be the least valuable rules.
+    lite=True splits ultimate-lite.txt the same way (it fits under the total cap, so no ordering needed)."""
+    rules, blocks, name = (res['lite'], res['lite_blocks'], 'ultimate-lite') if lite else (res['by_priority'], res['blocks'], 'ultimate')
+    if lite:
+        sources = [x for x in sources if x[0] != 'regional']
+    n = -(-max(len(rules), 1) // size)
+    return {'%s-%d.txt' % (name, k + 1): '[Adblock Plus 2.0]\n'
+            + header('Ultimate Adblock List%s (part %d of %d)' % (' lite' if lite else '', k + 1, n), sources,
+                     len(rules[k * size:(k + 1) * size]), '!', '6 hours')
+            + ''.join(x + '\n' for x in rules[k * size:(k + 1) * size] + (blocks if k == n - 1 else []))
             for k in range(n)}
 
 # file -> (who uses it, entry count, writer(res, sources) -> text or {file: text})
@@ -680,6 +698,11 @@ FORMATS = {
     'ultimate.txt': ('uBlock Origin, AdGuard, Brave', lambda r: len(r['browser']), lambda r, s:
                      '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List', s, len(r['browser']), '!', '6 hours')
                      + ''.join(x + '\n' for x in r['browser'] + r['blocks'])),
+    'ultimate-lite.txt': ('Blockers that can\'t load the full list (Yab, mobile, low-RAM): use with ultimate-dns.txt on your DNS',
+                          lambda r: len(r['lite']), lambda r, s:
+                          '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List (lite)', [x for x in s if x[0] != 'regional'],
+                                                          len(r['lite']), '!', '6 hours')
+                          + ''.join(x + '\n' for x in r['lite'] + r['lite_blocks'])),
     'ultimate-abp.txt': ('Adblock Plus, AdBlock, Ghostery, other ABP-syntax blockers', lambda r: len(r['abp']), lambda r, s:
                          '[Adblock Plus 2.0]\n' + header('Ultimate Adblock List (ABP)', s, len(r['abp']), '!', '6 hours')
                          + ''.join(x + '\n' for x in r['abp'])),
@@ -726,6 +749,8 @@ FORMATS = {
                      + ''.join('add name=%s type=NXDOMAIN match-subdomain=yes comment=ublist\n' % h for h in r['suffix'])),
     'ultimate-N.txt': ('Yab and other blockers that cap a list\'s size (ultimate.txt split at 100k rules)',
                        lambda r: len(r['browser']), ultimate_parts),
+    'ultimate-lite-N.txt': ('Yab: ultimate-lite.txt split at 100k rules', lambda r: len(r['lite']),
+                            lambda r, s: ultimate_parts(r, s, lite=True)),
     'safari-N.json': ('Safari / iOS content blocker JSON (split at 150k rules)', lambda r: len(r['roots']), safari),
 }
 
@@ -777,7 +802,7 @@ def main(argv=None):
     except ValueError:  # no fork (Windows)
         with ThreadPoolExecutor(8) as ex:
             loaded = list(ex.map(lambda j: load(*j), jobs))
-    if not any(l[2] for l in loaded if l[0] == 'add'):
+    if not any(l[2] for l in loaded if l[0] in ('add', 'regional')):
         sys.exit('error: no list could be loaded; refusing to publish an empty list')
 
     res = compile_lists([(m, n, r, b) for m, n, r, b, _, _ in loaded], Protect(read_lines(a.protect)))
