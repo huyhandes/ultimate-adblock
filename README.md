@@ -176,25 +176,25 @@ same-origin `!#include` is followed.
 
 `node tools/verify.mjs --compare` loads the source lists, then `ultimate.txt`, into
 **uBlock Origin's own engine** (`@gorhill/ubo-core`) and replays ~100k requests built from the
-lists. Results with the default `sources.txt` (measured with 50 of its 65 added lists; the other 15
+lists. Results with the default `sources.txt` (measured with 58 of its 73 added lists; the other 15
 are on hosts the test machine could not reach, and CI fetches them):
 
-| | 50 lists separately | `ultimate.txt` |
+| | 58 lists separately | `ultimate.txt` |
 |---|---:|---:|
-| Engine load time | 3.2 s | 2.2 s on a 4-core dev box |
-| Match time per request | ~4.2–4.7 µs | ~3.5–3.9 µs |
-| Requests with a different verdict | | **0 of 105,942** |
-| Rules uBO's parser rejects | | 74 of 584,053 (`reason=`, `strict-third-party`: newer uBO options that the npm engine predates) |
+| Engine load time | 2.5 s | 1.8 s on a 4-core dev box |
+| Match time per request | ~3.8–4.7 µs | ~3.2–3.9 µs |
+| Requests with a different verdict | | **0 of 106,353** |
+| Rules uBO's parser rejects | | 76 of 598,134 (`reason=`, `strict-third-party`: newer uBO options that the npm engine predates) |
 
 `tools/check_formats.py` reads all 18 outputs back in. Each gives exactly the domain set its
-format should (291,137 exact / 270,991 parents + 8 exceptions / 270,985 for formats without
+format should (291,270 exact / 271,126 parents + 10 exceptions / 271,120 for formats without
 exceptions). The real dnsmasq, `unbound-checkconf`, `named-checkzone` and `squid -k parse`
 accept their files. Privoxy served its block page for a listed domain in a one-off test.
 `clash.yaml`, `sing-box.json`, `littlesnitch.lsrules` and the Safari files are checked for
 structure and limits, not yet by the apps themselves.
 
-From 809k input rules: 161k duplicates, 33k redundant, 27k cosmetic lines merged, 1.9k already
-in uBO, 2.1k needing a trusted list, 163 badfiltered, 104 unusable.
+From 834k input rules: 170k duplicates, 33k redundant, 30k cosmetic lines merged, 2k already
+in uBO, 2.1k needing a trusted list, 164 badfiltered, 105 unusable.
 
 ## Adding a source
 
@@ -212,7 +212,7 @@ domains it tries to block, and domains it would unblock. In Claude Code, the `ad
 ## Build it yourself
 
 ```bash
-python3 ublist.py                                        # Python 3.9+, no dependencies; ~13 s, all 18 formats
+python3 ublist.py                                        # Python 3.9+, no dependencies; ~14.5 s, all 18 formats
 ```
 
 ```bash
@@ -251,7 +251,7 @@ lists, and on demand.
    and keeps the 10 newest.
 
 Speed: list parsing and output writing run in parallel processes, and per-rule facts are computed
-once. A full build of 809k input rules into 18 formats takes ~13 s on 4 cores, downloads excluded.
+once. A full build of 834k input rules into 18 formats takes ~14.5 s on 4 cores, downloads excluded.
 
 ## Licence note
 

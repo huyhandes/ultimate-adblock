@@ -27,6 +27,17 @@ https://malware-filter.gitlab.io/phishing-filter/phishing-filter-agh.txt
 https://pgl.yoyo.org/adservers/serverlist.php?hostformat=hosts&showintro=1&mimetype=plaintext
 https://someonewhocares.org/hosts/hosts
 
+# --- Brave's default lists (Brave's own; the rest of Brave's defaults are above or subtracted) ---
+# Skipped after analysis: brave-ios-specific (iOS engine), brave-unbreak (unblocks atdmt.com and
+# demdex.net everywhere), brave-cookie-specific (93% trusted scriptlets), elc-resources and
+# cookie-notice exceptions (only for Brave's own cookie blocker).
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-firstparty-regional.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-specific.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-social.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-android-specific.txt
+https://raw.githubusercontent.com/brave/adblock-lists/master/brave-lists/brave-sugarcoat.txt
+
 # --- annoyances ---------------------------------------------------------------
 https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances.txt
 https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/annoyances-cookies.txt
@@ -50,6 +61,8 @@ https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt
 https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt
 https://stanev.org/abp/adblock_bg.txt
 https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt
+# Chinese annoyances (cjxlist, from Brave's catalogue)
+https://raw.githubusercontent.com/cjx82630/cjxlist/master/cjx-annoyance.txt
 https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt
 https://easylist.to/easylistgermany/easylistgermany.txt
 https://ubo-et.lepik.io/list.txt
@@ -79,6 +92,8 @@ https://hole.cert.pl/domains/v2/domains_ublock.txt
 https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt
 https://raw.githubusercontent.com/easylist/ruadlist/master/RuAdList-uBO.txt
 https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt
+# AdGuard Russian (from Brave's catalogue)
+https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/1.txt
 https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt
 https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt
 https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt
