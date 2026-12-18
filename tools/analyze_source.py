@@ -30,7 +30,7 @@ def verdict(c):
     if c['status'].startswith('FAILED') or not c['rules']:
         return 'REJECT', ['could not load: %s' % c['status'] if c['status'].startswith('FAILED') else 'no rules parsed']
     why, v = [], 'ADD'
-    if c['mode'] != 'add':
+    if c['mode'] not in ('add', 'regional'):
         return 'ADD', ['%s list: nothing to compare' % c['mode']]
     rej = sum(c['rejected'].values())
     if rej / c['rules'] > 0.2:
@@ -59,7 +59,7 @@ def main():
     cands = []
     for c in a.candidates:
         p = c.split()
-        cands.append((p[0], p[1]) if len(p) > 1 and p[0] in ('add', 'subtract', 'override') else ('add', p[0]))
+        cands.append((p[0], p[1]) if len(p) > 1 and p[0] in ('add', 'subtract', 'override', 'regional') else ('add', p[0]))
     norm = lambda u: u.rstrip('/').lower().replace('http://', 'https://')  # noqa: E731
     known = {norm(loc): (m, loc) for m, loc in current}
 
@@ -78,7 +78,7 @@ def main():
         print('\n## %s %s' % (mode, loc))
         c = {'mode': mode, 'status': status, 'rules': len(rules), 'dup_of': known.get(norm(loc)),
              'rejected': Counter(), 'protected': [], 'unblocked': [], 'only': 0}
-        if mode == 'add' and rules and not c['dup_of'] and not status.startswith('FAILED'):
+        if mode in ('add', 'regional') and rules and not c['dup_of'] and not status.startswith('FAILED'):
             for r in rules:
                 why = reject_reason(r, protect)
                 if why:

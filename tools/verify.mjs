@@ -28,6 +28,7 @@ if (args.includes('--compare')) {
     for (const line of fs.readFileSync('sources.txt', 'utf8').split('\n')) {
         const [a, b] = line.trim().split(/\s+/);
         if (a.startsWith('http')) sources.push(a);
+        else if (a === 'add' || a === 'regional') sources.push(b);
         else if (a === 'subtract') baseline.push(b);
     }
 }

@@ -1,7 +1,7 @@
 # Ultimate Adblock List
 
 One list instead of ten. `ublist.py` reads any adblock list in any format, resolves every
-conflict between them, throws out what your blocker can't use, and writes the result in 18
+conflict between them, throws out what your blocker can't use, and writes the result in 19
 formats: browsers, DNS servers, hosts files, proxies, routers, firewalls, and iOS/macOS apps.
 `report.md` shows what happened to every rule, so nothing is hidden.
 
@@ -36,7 +36,8 @@ such a link: subscribe once and your blocker picks up each daily build by itself
 | **Squid** | [`squid.acl`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/squid.acl) | `acl ads dstdomain "/path/squid.acl"` + `http_access deny ads`. |
 | **Privoxy** | [`privoxy.action`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/privoxy.action) | `actionsfile /path/privoxy.action`. |
 | **MikroTik RouterOS 7** | [`mikrotik.rsc`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/mikrotik.rsc) | `/import mikrotik.rsc` (big: needs a router with RAM to spare). |
-| **Yab** | [`ultimate-1.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-1.txt), [`ultimate-2.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-2.txt)… | `ultimate.txt` split at 100k rules (under 6 MB each), because Yab rejects the whole file. Settings → Privacy → *Add List…* once per part. Yab blocks inside WebKit, so it uses the network and element rules and skips scriptlets. Yab also silently stops at about 470k rules in total (around the middle of part 5), so the parts are ordered by priority: `my-rules.txt` first, then lists in `sources.txt` order. What gets dropped is the tail of the regional lists. |
+| **Search** (searchbrowser.app), **Yab**, anything that chokes on the full list | [`ultimate-lite.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-lite.txt), or for Yab [`ultimate-lite-1.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-lite-1.txt), [`-2`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-lite-2.txt), [`-3`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-lite-3.txt) | About a third of `ultimate.txt` (~210k rules instead of ~660k). **Use it together with a DNS blocker**: `ultimate-dns.txt` (AdGuard Home, AdGuard DNS / NextDNS custom list, Pi-hole…) or `ultimate.srs` in sing-box. See [Lite](#lite) below. Search: Settings → custom filters → add the `ultimate-lite.txt` URL (one file; Search splits it for WebKit itself). Yab: Settings → Privacy → *Add List…* once per part. |
+| **Yab**, without a DNS blocker | [`ultimate-1.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-1.txt), [`ultimate-2.txt`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/ultimate-2.txt)… | `ultimate.txt` split at 100k rules (under 6 MB each), because Yab rejects the whole file. Yab blocks inside WebKit, so it uses the network and element rules and skips scriptlets. Yab also silently stops at about 470k rules in total (around the middle of part 5), so the parts are ordered by priority: `my-rules.txt` first, then lists in `sources.txt` order. What gets dropped is the tail of the regional lists. |
 | **Safari / iOS** content blocker apps | [`safari-1.json`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/safari-1.json), [`safari-2.json`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/safari-2.json)… | Content-blocker JSON, split at Safari's 150k rule limit. |
 
 Only blockers that run in the browser can use cosmetic rules and scriptlets (`ultimate.txt`,
@@ -96,6 +97,30 @@ already inside (EasyList, EasyPrivacy, Peter Lowe, Dan Pollock, URLhaus, HaGeZi)
 Without pfBlockerNG, pfSense's DNS Resolver (Unbound) can load [`unbound.conf`](https://github.com/huyhandes/ultimate-adblock/releases/latest/download/unbound.conf)
 through *Custom options* (`server:` then `include: /path/unbound.conf`), but you then have to
 download the file to pfSense and refresh it yourself, for example with a daily cron job.
+
+## Lite
+
+Half of `ultimate.txt` is plain `||domain^` blocks (HaGeZi, phishing and malware lists). A DNS
+blocker does those better: before any connection, for every app, at no cost to the browser. And
+about a quarter of the rest only matters on sites in languages most people never visit.
+`ultimate-lite.txt` drops both:
+
+1. every plain `||domain^` block that every DNS output blocks (`ultimate-dns.txt`, and also
+   `ultimate.srs` / Clash / Surge, which have no exceptions). Rules with options (`$third-party`, `$popup`…), URL paths, cosmetic rules and
+   scriptlets stay, because DNS can't do them.
+2. every rule that only lists marked `regional` in `sources.txt` carry. A rule that any other
+   list also has stays. The Vietnamese list (abpvn) is not marked; remove `regional` from the
+   lines for languages you read, or add it to ones you don't.
+
+Checked with uBO's engine on ~575k requests built from the lists: with no list marked regional,
+`ultimate-lite.txt` + `ultimate-dns.txt`, and `ultimate-lite.txt` + the sing-box domain set, each
+block every request `ultimate.txt` blocks (0 lost).
+
+In WebKit browsers (Search, Yab) that is about 150k compiled rules instead of about 600k.
+
+The catch: lite only gives full protection if your DNS really uses the DNS list. A browser
+with its own DNS-over-HTTPS (Chrome/Firefox "Secure DNS") bypasses your DNS server: point that
+setting at your blocking DNS, or turn it off.
 
 ## YouTube ads
 
@@ -162,6 +187,7 @@ and Pi-hole regexes broader than a domain. The report shows lines read vs. rules
 
 ```
 https://example.org/some-list.txt        # add a list
+regional https://example.org/fr.txt      # a language list: left out of ultimate-lite.txt
 override my-rules.txt                    # your rules: they always win
 subtract https://example.org/builtin.txt # a list your blocker already loads
 ```
@@ -237,7 +263,7 @@ domains it tries to block, and domains it would unblock. In Claude Code, the `ad
 ## Build it yourself
 
 ```bash
-python3 ublist.py                                        # Python 3.9+, no dependencies; ~14.5 s, all 18 formats
+python3 ublist.py                                        # Python 3.9+, no dependencies; ~14.5 s, all 19 formats
 ```
 
 ```bash
@@ -276,7 +302,7 @@ lists, and on demand.
    and keeps the 10 newest.
 
 Speed: list parsing and output writing run in parallel processes, and per-rule facts are computed
-once. A full build of 834k input rules into 18 formats takes ~14.5 s on 4 cores, downloads excluded.
+once. A full build of 834k input rules into 19 formats takes ~14.5 s on 4 cores, downloads excluded.
 
 ## Licence note
 

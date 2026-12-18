@@ -4,6 +4,8 @@
 #   override <url-or-path>   your own rules: they win every conflict and are never rejected
 #   subtract <url-or-path>   a list your blocker ALREADY loads: its rules are removed from
 #                            the browser output so nothing is loaded twice
+#   regional <url-or-path>   a list for sites in one language: in every output except
+#                            ultimate-lite.txt (unmark the ones for languages you read)
 #
 # Any format works: ABP / uBlock Origin / AdGuard filters, hosts files, plain domain lists.
 
@@ -58,47 +60,47 @@ https://raw.githubusercontent.com/uBlockOrigin/uAssetsCDN/main/thirdparties/easy
 
 # --- regional -----------------------------------------------------------------
 https://raw.githubusercontent.com/abpvn/abpvn/master/filter/abpvn_ublock.txt
-https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt
-https://stanev.org/abp/adblock_bg.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt
+regional https://raw.githubusercontent.com/AnXh3L0/blocklist/master/albanian-easylist-addition/Albania.txt
+regional https://stanev.org/abp/adblock_bg.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/224.txt
 # Chinese annoyances (cjxlist, from Brave's catalogue)
-https://raw.githubusercontent.com/cjx82630/cjxlist/master/cjx-annoyance.txt
-https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt
-https://easylist.to/easylistgermany/easylistgermany.txt
-https://ubo-et.lepik.io/list.txt
-https://easylist-downloads.adblockplus.org/Liste_AR.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/9.txt
-https://easylist-downloads.adblockplus.org/easylistspanish.txt
-https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/16.txt
-https://www.void.gr/kargig/void-gr-filters.txt
-https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt
-https://raw.githubusercontent.com/hufilter/hufilter/gh-pages/hufilter-ublock.txt
-https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt
-https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt
-https://easylist-downloads.adblockplus.org/indianlist.txt
-https://raw.githubusercontent.com/PersianBlocker/PersianBlocker/main/PersianBlocker.txt
-https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt
-https://easylist-downloads.adblockplus.org/easylistitaly.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/7.txt
-https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt
-https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt
-https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt
-https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/8.txt
-https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt
-https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt
-https://hole.cert.pl/domains/v2/domains_ublock.txt
-https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt
-https://raw.githubusercontent.com/easylist/ruadlist/master/RuAdList-uBO.txt
-https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt
+regional https://raw.githubusercontent.com/cjx82630/cjxlist/master/cjx-annoyance.txt
+regional https://raw.githubusercontent.com/tomasko126/easylistczechandslovak/master/filters.txt
+regional https://easylist.to/easylistgermany/easylistgermany.txt
+regional https://ubo-et.lepik.io/list.txt
+regional https://easylist-downloads.adblockplus.org/Liste_AR.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/9.txt
+regional https://easylist-downloads.adblockplus.org/easylistspanish.txt
+regional https://raw.githubusercontent.com/finnish-easylist-addition/finnish-easylist-addition/gh-pages/Finland_adb.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/16.txt
+regional https://www.void.gr/kargig/void-gr-filters.txt
+regional https://raw.githubusercontent.com/DandelionSprout/adfilt/master/SerboCroatianList.txt
+regional https://raw.githubusercontent.com/hufilter/hufilter/gh-pages/hufilter-ublock.txt
+regional https://raw.githubusercontent.com/ABPindo/indonesianadblockrules/master/subscriptions/abpindo.txt
+regional https://raw.githubusercontent.com/easylist/EasyListHebrew/master/EasyListHebrew.txt
+regional https://easylist-downloads.adblockplus.org/indianlist.txt
+regional https://raw.githubusercontent.com/PersianBlocker/PersianBlocker/main/PersianBlocker.txt
+regional https://raw.githubusercontent.com/brave/adblock-lists/master/custom/is.txt
+regional https://easylist-downloads.adblockplus.org/easylistitaly.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/7.txt
+regional https://cdn.jsdelivr.net/npm/@filteringdev/filterslists-ko@latest/dist/filterslist-uBlockOrigin-classic.txt
+regional https://raw.githubusercontent.com/EasyList-Lithuania/easylist_lithuania/master/easylistlithuania.txt
+regional https://raw.githubusercontent.com/Latvian-List/adblock-latvian/master/lists/latvian-list.txt
+regional https://raw.githubusercontent.com/DeepSpaceHarbor/Macedonian-adBlock-Filters/master/Filters
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/8.txt
+regional https://raw.githubusercontent.com/DandelionSprout/adfilt/master/NorwegianList.txt
+regional https://raw.githubusercontent.com/MajkiIT/polish-ads-filter/master/polish-adblock-filters/adblock.txt
+regional https://hole.cert.pl/domains/v2/domains_ublock.txt
+regional https://raw.githubusercontent.com/tcptomato/ROad-Block/master/road-block-filters-light.txt
+regional https://raw.githubusercontent.com/easylist/ruadlist/master/RuAdList-uBO.txt
+regional https://raw.githubusercontent.com/easylist/ruadlist/master/cntblock.txt
 # AdGuard Russian (from Brave's catalogue)
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/1.txt
-https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt
-https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt
-https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/13.txt
-https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/23.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/1.txt
+regional https://raw.githubusercontent.com/lassekongo83/Frellwits-filter-lists/master/Frellwits-Swedish-Filter.txt
+regional https://raw.githubusercontent.com/betterwebleon/slovenian-list/master/filters.txt
+regional https://raw.githubusercontent.com/easylist-thailand/easylist-thailand/master/subscription/easylist-thailand.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/13.txt
+regional https://raw.githubusercontent.com/AdguardTeam/FiltersRegistry/master/platforms/extension/ublock/filters/23.txt
 
 # --- yours --------------------------------------------------------------------
 override my-rules.txt
