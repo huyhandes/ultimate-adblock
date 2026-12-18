@@ -197,8 +197,20 @@ class OutputFormats(unittest.TestCase):
         body = lambda t: [l for l in t.splitlines() if not l.startswith(('!', '['))]
         parts = ultimate_parts(r, [('add', 'test')], size=2)
         self.assertEqual(sorted(parts), ['ultimate-1.txt', 'ultimate-2.txt'])
-        self.assertEqual(sum((body(parts[k]) for k in sorted(parts)), []),
-                         body(FORMATS['ultimate.txt'][2](r, [('add', 'test')])))
+        self.assertEqual(sorted(sum((body(parts[k]) for k in sorted(parts)), [])),
+                         sorted(body(FORMATS['ultimate.txt'][2](r, [('add', 'test')]))))
+
+    def test_ultimate_parts_put_priority_rules_first(self):
+        # Yab drops the tail past its total cap: your rules, then earlier lists, must come first
+        from ublist import ultimate_parts
+        loaded = [('add', 'first', ['||z.com^', 'b.com##.ad'], []), ('add', 'later', ['||a.com^', 'a.com##.ad'], []),
+                  ('override', 'mine', ['||zz.org^'], [])]
+        parts = ultimate_parts(compile_lists(loaded, P), [], size=10)
+        self.assertEqual([l for l in parts['ultimate-1.txt'].splitlines() if not l.startswith(('!', '['))],
+                         ['||zz.org^', 'a.com,b.com##.ad', '||z.com^', '||a.com^'])
+        # a broader rule from a later list that makes an earlier one redundant takes over its place
+        loaded = [('add', 'first', ['||x.com^', '||ads.w.com^'], []), ('add', 'later', ['||b.com^', '||w.com^'], [])]
+        self.assertEqual(compile_lists(loaded, P)['by_priority'], ['||w.com^', '||x.com^', '||b.com^'])
 
     def test_browser_outputs(self):
         r = build(['||x.com^', 'site.com##+js(set, a, b)', 'site.com##.ad', '||y.com^$redirect=noop.js', 'a.*##.ad'])

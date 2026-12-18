@@ -516,12 +516,14 @@ def compile_lists(loaded, protect):
     origin = defaultdict(set)           # rule -> names of add/override sources
     override, baseline, baseline_blocks = set(), set(), set()
     blocks = {}
-    for mode, name, rules, blks in loaded:
+    rank = {}                           # rule -> its earliest list in sources.txt, your overrides first
+    for i, (mode, name, rules, blks) in enumerate(loaded):
         if mode == 'subtract':
             baseline.update(rules)
             baseline_blocks.update(blks)
             continue
         for r in rules:
+            rank[r] = min(rank.get(r, i), -1 if mode == 'override' else i)
             if r in origin:
                 rep.drop('duplicate', r)
             origin[r].add(name)
@@ -584,7 +586,11 @@ def compile_lists(loaded, protect):
     suffix = sorted(h for h in cand if not covered(h, cand, strict=True))
 
     # 5. redundant: something under a plain `||host^` block is already blocked
-    blocked_hosts = {h for r in rules if (h := ph[r]) and r.startswith('||') and '$' not in r}
+    by_host = defaultdict(list)
+    for r in rules:
+        if (h := ph[r]) and r.startswith('||') and '$' not in r:
+            by_host[h].append(r)
+    blocked_hosts = by_host.keys()
     for r in list(rules):
         if r[0] != '|' or r in override:  # only `||host…` block rules can be covered
             continue
@@ -595,6 +601,9 @@ def compile_lists(loaded, protect):
         if covered(host, blocked_hosts, strict=pure and opts is None) and \
                 (opts is None or {o.lstrip('~').split('=')[0] for o in opts} <= SUBSET_OPTS):
             rules.discard(r); rep.drop('redundant (covered by a broader block)', r)
+            for p in parents(host)[1 if pure and opts is None else 0:]:  # the cover inherits r's priority
+                for c in by_host.get(p, ()):
+                    rank[c] = min(rank[c], rank[r])
 
     # 6. subtract what your blocker already loads
     for r in list(rules):
@@ -604,21 +613,23 @@ def compile_lists(loaded, protect):
     contributed = Counter(n for r in rules for n in origin[r] if len(origin[r]) == 1)
 
     # 7. merge cosmetic filters sharing a selector (only positive domain lists)
-    groups, final = defaultdict(set), []
+    groups, grank, final = defaultdict(set), {}, []
     for r in rules:
         m = COSMETIC_RE.match(r) if not r.startswith(('|', '@@', '/')) else None
         if m and m.group(1) and '~' not in m.group(1):
             groups[(m.group(2), m.group(3))].update(m.group(1).split(','))
+            grank[(m.group(2), m.group(3))] = min(grank.get((m.group(2), m.group(3)), rank[r]), rank[r])
         else:
             final.append(r)
     for (sep, body), doms in groups.items():
         final.append(','.join(sorted(doms)) + sep + body)
+        rank[final[-1]] = grank[(sep, body)]
     rep.counts['merged cosmetic lines saved'] = len(rules) - len(final)
 
     final.sort()
     roots, exceptions = sorted(agh), sorted(agh_exc)
     return {
-        'browser': final, 'blocks': out_blocks, 'abp': [x for x in map(abp_rule, final) if x],
+        'browser': final, 'by_priority': sorted(final, key=lambda r: (rank[r], r)), 'blocks': out_blocks, 'abp': [x for x in map(abp_rule, final) if x],
         'roots': roots, 'exceptions': exceptions, 'suffix': suffix,
         'dns': ['||%s^' % h for h in roots] + ['@@||%s^' % h for h in exceptions],
         'hosts': hosts_file, 'report': rep, 'contributed': contributed,
@@ -655,8 +666,10 @@ def safari(res, sources, size=150000):
 
 
 def ultimate_parts(res, sources, size=100000):
-    """ultimate.txt split into parts for blockers that cap a list's size (Yab rejects the whole 26 MB file)."""
-    rules, n = res['browser'], -(-max(len(res['browser']), 1) // size)
+    """ultimate.txt split into parts for blockers that cap a list's size (Yab rejects the whole 26 MB file).
+    Ordered your rules first, then by list order in sources.txt: Yab also caps the total (~470k rules)
+    and silently drops whatever comes last, so the tail must be the least valuable rules."""
+    rules, n = res['by_priority'], -(-max(len(res['browser']), 1) // size)
     return {'ultimate-%d.txt' % (k + 1): '[Adblock Plus 2.0]\n'
             + header('Ultimate Adblock List (part %d of %d)' % (k + 1, n), sources, len(rules[k * size:(k + 1) * size]), '!', '6 hours')
             + ''.join(x + '\n' for x in rules[k * size:(k + 1) * size] + (res['blocks'] if k == n - 1 else []))

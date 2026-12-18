@@ -2,3 +2,15 @@
 !   @@||example.com^     never block example.com (or its subdomains) anywhere
 !   ||annoying.com^      always block, even if a list has an exception for it
 !   example.com##.promo  any uBlock Origin / ABP rule works here
+
+! Ad-block test sites (getblockify.com, adblock.turtlecute.org): leaks no list covers,
+! and `://ads.` (Estonian list) pinned high so size-capped blockers like Yab keep it
+://ads.
+||adsserver.megaphone.fm^
+||vid.vidyard.com/ads
+||redditstatic.com/ads
+||drawbrid.ge^
+! uBO blocks it via its own unbreak.txt, which Yab does not load
+||crazyegg.com^$third-party
+! beats AdGuard's root-only exception, which only matters without HTTPS filtering
+://www.googleadservices.com^|
